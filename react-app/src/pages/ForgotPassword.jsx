@@ -134,6 +134,10 @@ const ForgotPassword = () => {
 
         {step === 2 && (
           <form className="mt-8 space-y-6" onSubmit={handleResetPassword}>
+            <p className="text-center text-xs text-on-surface-variant mb-4 leading-relaxed">
+              We sent a 6-digit verification code to your email.<br />
+              <span className="text-primary mt-1 block">Please check the spam section if you do not find the OTP in your inbox.</span>
+            </p>
             <div className="space-y-5 rounded-md shadow-sm">
               <div>
                 <label className="block text-[10px] font-bold text-on-surface-variant uppercase tracking-[0.2em] mb-2 ml-1">6-Digit Code</label>

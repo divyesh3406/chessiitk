@@ -87,6 +87,17 @@ const MainLayout = ({ children }) => {
     return () => window.removeEventListener('open-event-details-modal', handleOpenModal);
   }, []);
 
+  useEffect(() => {
+    if (isModalOpen) {
+      document.body.style.overflow = 'hidden';
+    } else {
+      document.body.style.overflow = 'unset';
+    }
+    return () => {
+      document.body.style.overflow = 'unset';
+    };
+  }, [isModalOpen]);
+
   return (
     <div className="min-h-screen bg-surface text-on-surface">
       <Navbar />
@@ -147,7 +158,7 @@ const MainLayout = ({ children }) => {
 
       {/* Event Details Modal Window */}
       {isModalOpen && nextEvent && (
-        <div className="fixed inset-0 z-[100] flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-[100] flex items-center justify-center p-4" data-lenis-prevent="true">
           <motion.div
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
@@ -181,7 +192,7 @@ const MainLayout = ({ children }) => {
             </div>
 
             {/* Modal Scrollable Content */}
-            <div className="p-8 md:p-10 overflow-y-auto space-y-6 flex-1 disable-scrollbar">
+            <div className="p-8 md:p-10 overflow-y-auto space-y-6 flex-1 disable-scrollbar" data-lenis-prevent="true">
               {/* Event Brief */}
               <div>
                 <h4 className="mb-2 text-[10px] font-label uppercase tracking-widest text-primary font-bold">

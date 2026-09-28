@@ -597,7 +597,8 @@ const Signup = () => {
           <form className="mt-8 space-y-6" onSubmit={handleVerifyAndRegister}>
             <div className="space-y-5 rounded-md shadow-sm">
               <p className="text-center text-xs text-on-surface-variant mb-4 leading-relaxed">
-                We sent two different 6-digit verification codes to both your primary IITK email and recovery email.
+                We sent two different 6-digit verification codes to both your primary IITK email and recovery email.<br />
+                <span className="text-primary mt-1 block">Please check the spam section if you do not find the OTP in your inbox.</span>
               </p>
               {/* Primary Email OTP field */}
               <div>

@@ -3,9 +3,7 @@ import { Link } from 'react-router-dom';
 import Lenis from 'lenis';
 import fresherImg from '../assets/fresher_league_recap_1775765383248.png';
 import grandSwissImg from '../assets/grand_swiss_recap_1775765397656.png';
-import fideImg from '../assets/fide.png';
 import logoImg from '../assets/chessclubiitklogo.jpeg';
-import lolImg from "../assets/lol_poster.png";
 import { useAuth } from '../context/AuthContext';
 import { motion, useScroll, useTransform } from 'framer-motion';
 import Footer from '../components/Footer';
@@ -203,10 +201,7 @@ const Landing = () => {
     fetchNextEvent();
   }, []);
 
-  // Helper to map event to image
-  const getEventImage = (event) => {
-    return logoImg;
-  };
+
 
   return (
     <>
@@ -449,23 +444,7 @@ const Landing = () => {
                 {/* Smooth Golden Hover Fill Overlay */}
                 <div className="absolute inset-0 bg-[#f2ca50] opacity-0 group-hover:opacity-100 transition-opacity duration-700 ease-in-out z-0 pointer-events-none"></div>
 
-                {/* Event Image Container */}
-                <div className="w-full md:w-[45%] relative aspect-[16/10] md:aspect-auto md:min-h-[300px] shrink-0 overflow-hidden z-10">
-                  <img
-                    alt={nextEvent.title}
-                    className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-700 ease-out"
-                    src={getEventImage(nextEvent)}
-                  />
-                  <div className="absolute inset-0 bg-gradient-to-t md:bg-gradient-to-r from-surface/70 via-transparent to-transparent"></div>
-                  <div className="absolute inset-0 bg-[#d4af37]/5 mix-blend-overlay"></div>
 
-                  {/* Event Tag Floating Badge */}
-                  {nextEvent.tag && (
-                    <span className="absolute top-4 left-4 px-3 py-1 text-[9px] font-bold uppercase tracking-widest bg-surface/90 text-primary border border-primary/30 rounded-full backdrop-blur-sm shadow-md">
-                      {nextEvent.tag}
-                    </span>
-                  )}
-                </div>
 
                 {/* Event Details */}
                 <div className="p-6 sm:p-8 flex flex-col justify-between flex-1 min-w-0 relative z-10">

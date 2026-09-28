@@ -60,22 +60,13 @@ def is_valid_password(password):
 # --- HELPER FUNCTIONS ---
 
 def send_custom_email(receiver_email, subject, body):
-    """Generic helper function to handle securely emailing IITK students via SMTP"""
-    sender_email = os.environ.get("EMAIL_SENDER")
-    sender_password = os.environ.get("EMAIL_PASSWORD")
-    
-    msg = MIMEText(body)
-    msg['Subject'] = subject
-    msg['From'] = sender_email
-    msg['To'] = receiver_email
-
+    """Queues the email into the native Python background thread for asynchronous processing"""
+    from email_queue import queue_email
     try:
-        with smtplib.SMTP_SSL('smtp.gmail.com', 465) as server:
-            server.login(sender_email, sender_password)
-            server.send_message(msg)
+        queue_email(receiver_email, subject, body)
         return True
     except Exception as e:
-        print(f"Email Dispatch Failure: {e}")
+        print(f"Failed to queue email: {e}")
         return False
 
 

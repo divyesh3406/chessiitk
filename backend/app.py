@@ -20,8 +20,12 @@ from routes.auth import auth_bp
 from routes.blogs import blogs_bp
 from routes.events import events_bp
 from routes.admin import admin_bp
+from email_queue import start_email_worker
 
 app = Flask(__name__)
+
+# Start the background email processing thread
+start_email_worker()
 jwt_secret = os.environ.get("JWT_SECRET")
 if not jwt_secret:
     jwt_secret = os.environ.get("JWT_SECRET_DEV")
