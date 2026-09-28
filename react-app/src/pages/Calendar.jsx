@@ -39,7 +39,7 @@ const eventTheme = {
 };
 
 const Calendar = () => {
-  const { isLoggedIn } = useAuth();
+  const { isLoggedIn, token, user } = useAuth();
   const navigate = useNavigate(); // Initialize the router navigation
 
   const [currentDate, setCurrentDate] = useState(
@@ -251,18 +251,21 @@ const Calendar = () => {
   });
 
   useEffect(() => {
-    if (dbEvents.length > 0) {
+    if (dbEvents.length > 0 && user?.is_admin && token) {
       const logMsg = weeksData.map((wData, idx) => {
         return `Week ${idx}: ${wData.week[0].dateStr} to ${wData.week[6].dateStr} Assignments: ${JSON.stringify(wData.eventTrackAssignments)} Max tracks: ${wData.maxTracksCount}`;
       }).join('\n');
       
       fetch(`${API_BASE_URL}/api/events/debug_log`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${token}`
+        },
         body: JSON.stringify({ msg: logMsg })
       }).catch(() => {});
     }
-  }, [dbEvents, weeksData]);
+  }, [dbEvents, weeksData, user, token]);
 
   const handleScheduleClick = () => {
     const today = new Date();
@@ -281,7 +284,7 @@ return (
         <div className="mb-8 md:mb-10">
           <div className="max-w-3xl">
             <h2 className="text-4xl font-serif leading-tight text-on-surface sm:text-5xl">
-Upcoming Events
+What's on the Board
             </h2>
             <p className="mt-3 text-sm font-light leading-relaxed text-on-surface-variant/80 sm:text-base">
               Stay up to date with the IITK Chess Community's upcoming tournaments, workshops, and events.

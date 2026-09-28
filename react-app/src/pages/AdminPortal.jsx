@@ -1,10 +1,13 @@
 import { useState, useEffect } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { API_BASE_URL } from '../config';
 import Footer from '../components/Footer';
+import { globalCache } from '../utils/cache';
 
 const AdminPortal = () => {
-  const { token } = useAuth();
+  const { token, logout } = useAuth();
+  const navigate = useNavigate();
   const [activeTab, setActiveTab] = useState('overview');
 
   // Stats & Logs States
@@ -19,7 +22,7 @@ const AdminPortal = () => {
   const [approvalResult, setApprovalResult] = useState(null); // { email, temp_password }
 
   // Registrations States
-  const [selectedRegEvent, setSelectedRegEvent] = useState('fcl');
+  const [selectedRegEvent, setSelectedRegEvent] = useState('grand_swiss');
   const [registrations, setRegistrations] = useState([]);
   const [loadingRegs, setLoadingRegs] = useState(false);
   const [exportingCsv, setExportingCsv] = useState(false);
@@ -36,6 +39,12 @@ const AdminPortal = () => {
   const [loadingUsers, setLoadingUsers] = useState(false);
   const [userSearchQuery, setUserSearchQuery] = useState('');
 
+  // Sorting States
+  const [regSortField, setRegSortField] = useState('created_at');
+  const [regSortDirection, setRegSortDirection] = useState('desc');
+  const [userSortField, setUserSortField] = useState('created_at');
+  const [userSortDirection, setUserSortDirection] = useState('desc');
+
   // --- 1. OVERVIEW & LOGS ---
   const fetchOverviewData = async () => {
     setLoadingStats(true);
@@ -46,6 +55,10 @@ const AdminPortal = () => {
       if (statsRes.ok) {
         const statsData = await statsRes.json();
         setStats(statsData);
+      } else if (statsRes.status === 401) {
+        logout();
+        navigate('/login?redirect=/admin');
+        return;
       }
 
       const logsRes = await fetch(`${API_BASE_URL}/api/admin/audit-logs`, {
@@ -54,6 +67,10 @@ const AdminPortal = () => {
       if (logsRes.ok) {
         const logsData = await logsRes.json();
         setLogs(logsData);
+      } else if (logsRes.status === 401) {
+        logout();
+        navigate('/login?redirect=/admin');
+        return;
       }
     } catch (e) {
       console.error("Error fetching admin overview:", e);
@@ -281,6 +298,9 @@ const AdminPortal = () => {
       });
       if (res.ok) {
         alert("Standings saved and published successfully!");
+        if (globalCache) {
+          globalCache.events = null;
+        }
         fetchStandingsForEvent(selectedEventId);
       } else {
         const data = await res.json();
@@ -318,6 +338,50 @@ const AdminPortal = () => {
     }
   }, [activeTab]);
 
+  const handleDeleteRegistration = async (id, name, email) => {
+    if (!window.confirm(`Are you sure you want to delete registration for ${name} (${email})? This action cannot be undone.`)) {
+      return;
+    }
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/admin/registrations/${selectedRegEvent}/${id}`, {
+        method: 'DELETE',
+        headers: { 'Authorization': `Bearer ${token}` }
+      });
+      const data = await res.json();
+      if (res.ok) {
+        alert("Registration deleted successfully.");
+        fetchRegistrations();
+      } else {
+        alert(data.error || "Deletion failed.");
+      }
+    } catch (e) {
+      console.error("Error deleting registration:", e);
+      alert("Error contacting the server.");
+    }
+  };
+
+  const handleDeleteUser = async (id, name, email) => {
+    if (!window.confirm(`Are you sure you want to permanently delete user account for ${name} (${email})?`)) {
+      return;
+    }
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/admin/users/${id}`, {
+        method: 'DELETE',
+        headers: { 'Authorization': `Bearer ${token}` }
+      });
+      const data = await res.json();
+      if (res.ok) {
+        alert("User account deleted successfully.");
+        fetchUsers();
+      } else {
+        alert(data.error || "Deletion failed.");
+      }
+    } catch (e) {
+      console.error("Error deleting user:", e);
+      alert("Error contacting the server.");
+    }
+  };
+
   const filteredUsers = users.filter(u => {
     const query = userSearchQuery.toLowerCase();
     return (
@@ -326,6 +390,94 @@ const AdminPortal = () => {
       (u.roll_no && u.roll_no.toLowerCase().includes(query)) ||
       (u.chess_username && u.chess_username.toLowerCase().includes(query))
     );
+  });
+
+  const handleRegSort = (field) => {
+    if (regSortField === field) {
+      setRegSortDirection(prev => prev === 'asc' ? 'desc' : 'asc');
+    } else {
+      setRegSortField(field);
+      setRegSortDirection(field === 'created_at' ? 'desc' : 'asc');
+    }
+  };
+
+  const handleUserSort = (field) => {
+    if (userSortField === field) {
+      setUserSortDirection(prev => prev === 'asc' ? 'desc' : 'asc');
+    } else {
+      setUserSortField(field);
+      setUserSortDirection(field === 'created_at' ? 'desc' : 'asc');
+    }
+  };
+
+  // Helper to extract the 2-digit entry year from roll numbers
+  const getRollYear = (roll) => {
+    const cleanRoll = String(roll || '').trim();
+    return /^\d{2}/.test(cleanRoll) ? parseInt(cleanRoll.slice(0, 2), 10) : null;
+  };
+
+  const sortedRegistrations = [...registrations].sort((a, b) => {
+    let valA, valB;
+    if (regSortField === 'name') {
+      valA = (a.name || '').toLowerCase();
+      valB = (b.name || '').toLowerCase();
+    } else if (regSortField === 'roll_no') {
+      const yearA = getRollYear(a.roll_no);
+      const yearB = getRollYear(b.roll_no);
+      if (yearA === null && yearB !== null) return 1;
+      if (yearA !== null && yearB === null) return -1;
+      if (yearA === null && yearB === null) return 0;
+      
+      if (yearA !== yearB) {
+        return regSortDirection === 'asc' ? yearA - yearB : yearB - yearA;
+      }
+      
+      // If same year, sort numerically within the year
+      const cleanA = String(a.roll_no || '').replace(/\D/g, '');
+      const cleanB = String(b.roll_no || '').replace(/\D/g, '');
+      const numA = cleanA ? parseInt(cleanA, 10) : 0;
+      const numB = cleanB ? parseInt(cleanB, 10) : 0;
+      return regSortDirection === 'asc' ? numA - numB : numB - numA;
+    } else { // 'created_at'
+      valA = new Date(a.created_at || 0).getTime();
+      valB = new Date(b.created_at || 0).getTime();
+    }
+
+    if (valA < valB) return regSortDirection === 'asc' ? -1 : 1;
+    if (valA > valB) return regSortDirection === 'asc' ? 1 : -1;
+    return 0;
+  });
+
+  const sortedUsers = [...filteredUsers].sort((a, b) => {
+    let valA, valB;
+    if (userSortField === 'name') {
+      valA = (a.name || '').toLowerCase();
+      valB = (b.name || '').toLowerCase();
+    } else if (userSortField === 'roll_no') {
+      const yearA = getRollYear(a.roll_no);
+      const yearB = getRollYear(b.roll_no);
+      if (yearA === null && yearB !== null) return 1;
+      if (yearA !== null && yearB === null) return -1;
+      if (yearA === null && yearB === null) return 0;
+
+      if (yearA !== yearB) {
+        return userSortDirection === 'asc' ? yearA - yearB : yearB - yearA;
+      }
+
+      // If same year, sort numerically within the year
+      const cleanA = String(a.roll_no || '').replace(/\D/g, '');
+      const cleanB = String(b.roll_no || '').replace(/\D/g, '');
+      const numA = cleanA ? parseInt(cleanA, 10) : 0;
+      const numB = cleanB ? parseInt(cleanB, 10) : 0;
+      return userSortDirection === 'asc' ? numA - numB : numB - numA;
+    } else { // 'created_at'
+      valA = new Date(a.created_at || 0).getTime();
+      valB = new Date(b.created_at || 0).getTime();
+    }
+
+    if (valA < valB) return userSortDirection === 'asc' ? -1 : 1;
+    if (valA > valB) return userSortDirection === 'asc' ? 1 : -1;
+    return 0;
   });
 
   return (
@@ -397,7 +549,7 @@ const AdminPortal = () => {
             ) : (
               <>
                 {/* Stats Cards Grid */}
-                <div className="grid grid-cols-2 lg:grid-cols-4 gap-6">
+                <div className="grid grid-cols-2 lg:grid-cols-5 gap-6">
                   <div className="bg-surface-container-low border border-outline-variant/10 rounded-2xl p-6 shadow-sm">
                     <div className="text-zinc-500 text-[10px] uppercase font-bold tracking-widest font-mono">Total Users</div>
                     <div className="text-4xl font-serif text-primary mt-2 font-bold">{stats?.total_users || 0}</div>
@@ -405,6 +557,10 @@ const AdminPortal = () => {
                   <div className="bg-surface-container-low border border-outline-variant/10 rounded-2xl p-6 shadow-sm">
                     <div className="text-zinc-500 text-[10px] uppercase font-bold tracking-widest font-mono">Pending Alumni</div>
                     <div className="text-4xl font-serif text-primary mt-2 font-bold">{stats?.pending_alumni || 0}</div>
+                  </div>
+                  <div className="bg-surface-container-low border border-outline-variant/10 rounded-2xl p-6 shadow-sm">
+                    <div className="text-zinc-500 text-[10px] uppercase font-bold tracking-widest font-mono">Grand Swiss Registrations</div>
+                    <div className="text-4xl font-serif text-primary mt-2 font-bold">{stats?.grand_swiss_registrations || 0}</div>
                   </div>
                   <div className="bg-surface-container-low border border-outline-variant/10 rounded-2xl p-6 shadow-sm">
                     <div className="text-zinc-500 text-[10px] uppercase font-bold tracking-widest font-mono">LoL Registrations</div>
@@ -563,6 +719,7 @@ const AdminPortal = () => {
                   onChange={(e) => setSelectedRegEvent(e.target.value)}
                   className="p-2.5 bg-[#111111] rounded-md border border-gray-800 focus:border-yellow-400 focus:outline-none text-xs text-gray-200"
                 >
+                  <option value="grand_swiss">IITK Grand Swiss</option>
                   <option value="fcl">Fresher's Chess League</option>
                   <option value="lol">League of Legends 6.0</option>
                 </select>
@@ -592,17 +749,56 @@ const AdminPortal = () => {
                   <table className="min-w-full divide-y divide-outline-variant/10 text-left text-xs">
                     <thead className="bg-[#151515] text-zinc-400 uppercase font-mono text-[10px] tracking-wider font-bold">
                       <tr>
-                        <th className="px-6 py-4">Participant</th>
-                        <th className="px-6 py-4">Roll Number</th>
+                        <th className="px-6 py-4 font-mono text-[10px] w-12 text-zinc-500">S.No.</th>
+                        <th 
+                          onClick={() => handleRegSort('name')}
+                          className="px-6 py-4 cursor-pointer hover:text-white transition-colors select-none"
+                        >
+                          <div className="flex items-center gap-1.5">
+                            <span>Participant</span>
+                            {regSortField === 'name' ? (
+                              <span className="material-symbols-outlined text-[14px] text-primary">{regSortDirection === 'asc' ? 'arrow_upward' : 'arrow_downward'}</span>
+                            ) : (
+                              <span className="material-symbols-outlined text-[14px] text-zinc-600 opacity-0 hover:opacity-100 transition-opacity">unfold_more</span>
+                            )}
+                          </div>
+                        </th>
+                        <th 
+                          onClick={() => handleRegSort('roll_no')}
+                          className="px-6 py-4 cursor-pointer hover:text-white transition-colors select-none"
+                        >
+                          <div className="flex items-center gap-1.5">
+                            <span>Roll Number</span>
+                            {regSortField === 'roll_no' ? (
+                              <span className="material-symbols-outlined text-[14px] text-primary">{regSortDirection === 'asc' ? 'arrow_upward' : 'arrow_downward'}</span>
+                            ) : (
+                              <span className="material-symbols-outlined text-[14px] text-zinc-600 opacity-0 hover:opacity-100 transition-opacity">unfold_more</span>
+                            )}
+                          </div>
+                        </th>
                         <th className="px-6 py-4">Chess.com Username</th>
                         <th className="px-6 py-4">Contact</th>
                         <th className="px-6 py-4">Secondary Email</th>
-                        <th className="px-6 py-4">Timestamp</th>
+                        <th 
+                          onClick={() => handleRegSort('created_at')}
+                          className="px-6 py-4 cursor-pointer hover:text-white transition-colors select-none"
+                        >
+                          <div className="flex items-center gap-1.5">
+                            <span>Timestamp</span>
+                            {regSortField === 'created_at' ? (
+                              <span className="material-symbols-outlined text-[14px] text-primary">{regSortDirection === 'asc' ? 'arrow_upward' : 'arrow_downward'}</span>
+                            ) : (
+                              <span className="material-symbols-outlined text-[14px] text-zinc-600 opacity-0 hover:opacity-100 transition-opacity">unfold_more</span>
+                            )}
+                          </div>
+                        </th>
+                        <th className="px-6 py-4 text-right">Actions</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-outline-variant/5 text-zinc-300">
-                      {registrations.map((reg) => (
+                      {sortedRegistrations.map((reg, index) => (
                         <tr key={reg.id} className="hover:bg-surface-container-high/40 transition-colors">
+                          <td className="px-6 py-4 font-mono text-zinc-500 w-12">{index + 1}</td>
                           <td className="px-6 py-4">
                             <div className="font-semibold text-white">{reg.name}</div>
                             <div className="text-zinc-500 text-[11px] font-mono">{reg.email}</div>
@@ -613,6 +809,15 @@ const AdminPortal = () => {
                           <td className="px-6 py-4 text-zinc-400">{reg.secondary_email || 'None'}</td>
                           <td className="px-6 py-4 font-mono text-zinc-500">
                             {new Date(reg.created_at).toLocaleString()}
+                          </td>
+                          <td className="px-6 py-4 text-right">
+                            <button
+                              onClick={() => handleDeleteRegistration(reg.id, reg.name, reg.email)}
+                              className="p-1.5 text-zinc-500 hover:text-red-400 hover:bg-red-500/10 rounded-lg transition-colors cursor-pointer"
+                              title="Delete Entry"
+                            >
+                              <span className="material-symbols-outlined text-sm">delete</span>
+                            </button>
                           </td>
                         </tr>
                       ))}
@@ -783,18 +988,57 @@ const AdminPortal = () => {
                   <table className="min-w-full divide-y divide-outline-variant/10 text-left text-xs">
                     <thead className="bg-[#151515] text-zinc-400 uppercase font-mono text-[10px] tracking-wider font-bold">
                       <tr>
-                        <th className="px-6 py-4">User</th>
-                        <th className="px-6 py-4">Roll Number</th>
+                        <th className="px-6 py-4 font-mono text-[10px] w-12 text-zinc-500">S.No.</th>
+                        <th 
+                          onClick={() => handleUserSort('name')}
+                          className="px-6 py-4 cursor-pointer hover:text-white transition-colors select-none"
+                        >
+                          <div className="flex items-center gap-1.5">
+                            <span>User</span>
+                            {userSortField === 'name' ? (
+                              <span className="material-symbols-outlined text-[14px] text-primary">{userSortDirection === 'asc' ? 'arrow_upward' : 'arrow_downward'}</span>
+                            ) : (
+                              <span className="material-symbols-outlined text-[14px] text-zinc-600 opacity-0 hover:opacity-100 transition-opacity">unfold_more</span>
+                            )}
+                          </div>
+                        </th>
+                        <th 
+                          onClick={() => handleUserSort('roll_no')}
+                          className="px-6 py-4 cursor-pointer hover:text-white transition-colors select-none"
+                        >
+                          <div className="flex items-center gap-1.5">
+                            <span>Roll Number</span>
+                            {userSortField === 'roll_no' ? (
+                              <span className="material-symbols-outlined text-[14px] text-primary">{userSortDirection === 'asc' ? 'arrow_upward' : 'arrow_downward'}</span>
+                            ) : (
+                              <span className="material-symbols-outlined text-[14px] text-zinc-600 opacity-0 hover:opacity-100 transition-opacity">unfold_more</span>
+                            )}
+                          </div>
+                        </th>
                         <th className="px-6 py-4">Chess.com Username</th>
                         <th className="px-6 py-4">Contact</th>
                         <th className="px-6 py-4">Gender</th>
                         <th className="px-6 py-4">Admin Status</th>
-                        <th className="px-6 py-4">Joined At</th>
+                        <th 
+                          onClick={() => handleUserSort('created_at')}
+                          className="px-6 py-4 cursor-pointer hover:text-white transition-colors select-none"
+                        >
+                          <div className="flex items-center gap-1.5">
+                            <span>Joined At</span>
+                            {userSortField === 'created_at' ? (
+                              <span className="material-symbols-outlined text-[14px] text-primary">{userSortDirection === 'asc' ? 'arrow_upward' : 'arrow_downward'}</span>
+                            ) : (
+                              <span className="material-symbols-outlined text-[14px] text-zinc-600 opacity-0 hover:opacity-100 transition-opacity">unfold_more</span>
+                            )}
+                          </div>
+                        </th>
+                        <th className="px-6 py-4 text-right">Actions</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-outline-variant/5 text-zinc-300">
-                      {filteredUsers.map((u) => (
+                      {sortedUsers.map((u, index) => (
                         <tr key={u.id} className="hover:bg-surface-container-high/40 transition-colors">
+                          <td className="px-6 py-4 font-mono text-zinc-500 w-12">{index + 1}</td>
                           <td className="px-6 py-4">
                             <div className="font-semibold text-white">{u.name}</div>
                             <div className="text-zinc-500 text-[11px] font-mono">{u.email}</div>
@@ -813,7 +1057,16 @@ const AdminPortal = () => {
                             )}
                           </td>
                           <td className="px-6 py-4 font-mono text-zinc-500">
-                            {new Date(u.created_at).toLocaleDateString()}
+                            {new Date(u.created_at).toLocaleString()}
+                          </td>
+                          <td className="px-6 py-4 text-right">
+                            <button
+                              onClick={() => handleDeleteUser(u.id, u.name, u.email)}
+                              className="p-1.5 text-zinc-500 hover:text-red-400 hover:bg-red-500/10 rounded-lg transition-colors cursor-pointer"
+                              title="Delete User Account"
+                            >
+                              <span className="material-symbols-outlined text-sm">delete</span>
+                            </button>
                           </td>
                         </tr>
                       ))}

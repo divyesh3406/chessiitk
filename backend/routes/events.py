@@ -8,7 +8,8 @@ events_bp = Blueprint('events', __name__)
 
 def secretary_required():
     jwt_data = get_jwt() or {}
-    if jwt_data.get('role') != 'secretary':
+    role = jwt_data.get('role')
+    if role not in ('secretary', 'admin'):
         return jsonify({"error": "Secretary privileges required."}), 403
     return None
 
@@ -82,7 +83,16 @@ def get_events():
         conn = get_db_connection()
         cur = conn.cursor() 
         
-        cur.execute("SELECT * FROM events ORDER BY event_date ASC")
+        cur.execute("""
+            SELECT e.*, EXISTS (
+                SELECT 1 FROM event_standings es 
+                WHERE es.event_id = e.id 
+                  AND es.standings_json IS NOT NULL 
+                  AND es.standings_json::text <> '[]'
+                  AND es.standings_json::text <> '""'
+                  AND es.standings_json::text <> 'null'
+            ) as has_standings FROM events e ORDER BY e.event_date ASC
+        """)
         
         columns = [col[0] for col in cur.description]
         events_data = [dict(zip(columns, row)) for row in cur.fetchall()]
@@ -93,6 +103,33 @@ def get_events():
     except Exception as e:
         print(f"Error fetching events: {e}")
         return jsonify({"error": "Failed to fetch events"}), 500
+    finally:
+        if conn:
+            conn.close()
+
+
+@events_bp.route('/api/events/my-registrations', methods=['GET'])
+@jwt_required()
+def get_my_registrations():
+    email = (get_jwt_identity() or '').strip()
+    conn = None
+    try:
+        conn = get_db_connection()
+        with conn.cursor() as cur:
+            # Query user ID from users
+            cur.execute("SELECT id FROM users WHERE LOWER(email) = LOWER(%s)", (email,))
+            user = cur.fetchone()
+            if not user:
+                return jsonify([]), 200
+
+            # Fetch all event IDs the user registered for
+            cur.execute("SELECT event_id FROM event_registrations WHERE user_id = %s", (user[0],))
+            rows = cur.fetchall()
+            registered_ids = [row[0] for row in rows]
+            return jsonify(registered_ids), 200
+    except Exception as e:
+        print(f"Error fetching user registrations: {e}")
+        return jsonify({"error": "Internal server error"}), 500
     finally:
         if conn:
             conn.close()
@@ -112,12 +149,19 @@ def register_for_event(event_id):
         conn = get_db_connection()
         with conn.cursor() as cur:
             cur.execute(
-                "SELECT id, event_date, event_end_date FROM events WHERE id = %s FOR UPDATE",
+                "SELECT id, event_date, event_end_date, title FROM events WHERE id = %s FOR UPDATE",
                 (event_id,),
             )
             event = cur.fetchone()
             if not event:
                 return jsonify({"error": "Event not found."}), 404
+
+            event_title = (event[3] or '').lower()
+            if event_id == 8 or 'fresher' in event_title:
+                return jsonify({"error": "Registration is closed for the Fresher's Chess League."}), 400
+
+            if 'candidate' in event_title:
+                return jsonify({"error": "Registration is not available for the Candidates event."}), 400
 
             from datetime import date
             closing_date = event[2] or event[1]
@@ -136,6 +180,7 @@ def register_for_event(event_id):
                 return jsonify({"error": "Complete your profile before registering."}), 400
 
             try:
+                # 1. Insert into general event_registrations table
                 cur.execute(
                     """
                     INSERT INTO event_registrations
@@ -144,6 +189,24 @@ def register_for_event(event_id):
                     """,
                     (event_id, user[0], user[1], user[2], user[3], user[4], remarks),
                 )
+                
+                # 2. If this is the Fresher's Chess League (event ID 8), also sync to legacy "fclEntries" table
+                if event_id == 8:
+                    cur.execute("SELECT chess_username, secondary_email FROM users WHERE id = %s", (user[0],))
+                    extra = cur.fetchone()
+                    chess_username = extra[0] if extra else ""
+                    secondary_email = extra[1] if extra else ""
+                    
+                    cur.execute("SELECT 1 FROM \"fclEntries\" WHERE LOWER(email) = LOWER(%s)", (user[1],))
+                    if not cur.fetchone():
+                        cur.execute(
+                            """
+                            INSERT INTO "fclEntries"
+                                (email, name, roll_no, chess_username, contact, secondary_email)
+                            VALUES (%s, %s, %s, %s, %s, %s)
+                            """,
+                            (user[1], user[2], user[3], chess_username, user[4], secondary_email)
+                        )
             except Exception as error:
                 if getattr(error, 'sqlstate', None) == '23505':
                     return jsonify({"error": "You are already registered for this event."}), 409

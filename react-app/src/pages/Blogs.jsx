@@ -155,18 +155,40 @@ const Blogs = () => {
     return `${y.toString().padStart(2, '0')}-${yNext.toString().padStart(2, '0')} Tenure`;
   };
 
+  // const getImageUrl = (url) => {
+  //   if (!url) return defaultBlogHero;
+  //   if (typeof url !== 'string') return url;
+  //   if (url.startsWith('/static/')) {
+  //     return `${API_BASE_URL}${url}`;
+  //   }
+  //   return url;
+  // };
+
   const getImageUrl = (url) => {
-    if (!url) return defaultBlogHero;
-    if (typeof url !== 'string') return url;
-    if (url.startsWith('/static/')) {
-      return `${API_BASE_URL}${url}`;
-    }
+  if (!url) return defaultBlogHero;
+  if (typeof url !== 'string') return url;
+  
+  // Return base64 data URLs or absolute URLs directly
+  if (url.startsWith('data:image/') || url.startsWith('http://') || url.startsWith('https://')) {
     return url;
+  }
+  
+  if (url.startsWith('/static/')) {
+    return `${API_BASE_URL}${url}`;
+  }
+  return url;
   };
 
   const handleImageUpload = async (e) => {
     const file = e.target.files[0];
     if (!file) return;
+
+    // Prevent extremely large files from clogging server storage
+    const MAX_SIZE_MB = 10;
+    if (file.size > MAX_SIZE_MB * 1024 * 1024) {
+      alert(`File is too large. Please select an image smaller than ${MAX_SIZE_MB}MB.`);
+      return;
+    }
 
     const formData = new FormData();
     formData.append('image', file);
@@ -181,15 +203,22 @@ const Blogs = () => {
         body: formData
       });
 
+      if (response.status === 401) {
+        alert("Session expired or unauthorized. Please log in again.");
+        if (authContext?.logout) authContext.logout();
+        return;
+      }
+
       if (!response.ok) {
-        throw new Error("Upload failed");
+        const resData = await response.json().catch(() => ({}));
+        throw new Error(resData.error || "Upload failed");
       }
 
       const data = await response.json();
       setNewCover(data.image_url);
     } catch (err) {
       console.error(err);
-      alert("Error uploading image to server.");
+      alert(err.message || "Error uploading image to server.");
     }
   };
 

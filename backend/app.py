@@ -164,6 +164,7 @@ def login():
         if conn:
             conn.close()
 
+@app.route("/")
 @app.route("/health")
 def health():
     return {"status": "ok"}
@@ -222,7 +223,7 @@ def token_required(f):
                 return jsonify({'error': 'Token has been revoked. Please log in again.'}), 401
             role_to_check = data.get('role')
             
-            if role_to_check != 'secretary':
+            if role_to_check not in ('secretary', 'admin'):
                 return jsonify({'error': 'Admin privileges required.'}), 403
                 
         except jwt.ExpiredSignatureError:
@@ -504,3 +505,5 @@ def update_featured_config():
 if __name__ == "__main__":
     # Local development settings with auto-reload enabled
     app.run(debug=True)
+
+
