@@ -278,6 +278,66 @@ def _sync_players_from_registrations(cur, event_id, event_title):
     return added_count, updated_count, len(registrants)
 
 
+def sync_single_registrant_to_pairings(cur, event_id, user_id, name, roll_no, email, chess_username):
+    """Ensure a newly registered participant is added to tournament_players for that event."""
+    clean_name = (name or "").strip()
+    if not clean_name:
+        return
+    clean_roll = (roll_no or "").strip()
+    clean_email = (email or "").strip()
+    clean_chess = (chess_username or "").strip()
+
+    existing_id = None
+    if user_id is not None:
+        cur.execute(
+            "SELECT id FROM tournament_players WHERE event_id = %s AND user_id = %s",
+            (event_id, user_id),
+        )
+        row = cur.fetchone()
+        if row:
+            existing_id = row[0]
+
+    if existing_id is None and clean_email:
+        cur.execute(
+            "SELECT id FROM tournament_players WHERE event_id = %s AND LOWER(email) = LOWER(%s)",
+            (event_id, clean_email),
+        )
+        row = cur.fetchone()
+        if row:
+            existing_id = row[0]
+
+    if existing_id is not None:
+        cur.execute(
+            """
+            UPDATE tournament_players
+            SET name = %s, roll_no = %s, chess_username = COALESCE(NULLIF(%s, ''), chess_username)
+            WHERE id = %s
+            """,
+            (clean_name, clean_roll, clean_chess, existing_id),
+        )
+    else:
+        cur.execute(
+            """
+            INSERT INTO tournament_players (event_id, user_id, name, roll_no, email, chess_username)
+            VALUES (%s, %s, %s, %s, %s, %s)
+            """,
+            (event_id, user_id, clean_name, clean_roll, clean_email, clean_chess),
+        )
+
+    cur.execute("SELECT COUNT(*) FROM tournament_rounds WHERE event_id = %s", (event_id,))
+    rounds_count = cur.fetchone()[0]
+    players = _fetch_players(cur, event_id)
+    if rounds_count == 0 and players:
+        for sp in seed_players(_to_player_records(players)):
+            cur.execute("UPDATE tournament_players SET seed_no = %s WHERE id = %s", (sp.seed_no, sp.id))
+    else:
+        max_seed = max((p["seed_no"] for p in players), default=0)
+        for p in players:
+            if not p["seed_no"]:
+                max_seed += 1
+                cur.execute("UPDATE tournament_players SET seed_no = %s WHERE id = %s", (max_seed, p["id"]))
+
+
 # --- PUBLIC READ ENDPOINT ---
 @pairings_bp.route("/api/events/<int:event_id>/pairings", methods=["GET"])
 def get_event_pairings(event_id):
@@ -310,11 +370,19 @@ def get_event_pairings(event_id):
                     "status": "setup",
                 }
 
+            rounds_meta, raw_pairings = _fetch_rounds_and_pairings(cur, event_id)
+
+            # Before Round 1 is paired, automatically reflect all event registrations in the roster
+            if not rounds_meta:
+                added, updated, total_regs = _sync_players_from_registrations(cur, event_id, event["title"])
+                if added > 0 or updated > 0:
+                    conn.commit()
+            else:
+                total_regs = len(_collect_event_registrations(cur, event_id, event["title"]))
+
             players = _fetch_players(cur, event_id)
             player_records = _to_player_records(players)
             player_map = {p["id"]: p for p in players}
-
-            rounds_meta, raw_pairings = _fetch_rounds_and_pairings(cur, event_id)
 
             # Enrich each round's pairings with player info and pre-round score
             for r_num in sorted(rounds_meta.keys()):
@@ -373,6 +441,7 @@ def get_event_pairings(event_id):
                 "players": players,
                 "rounds": rounds_list,
                 "standings": standings,
+                "registration_count": total_regs,
             }), 200
     except Exception as exc:
         print(f"Get Event Pairings Error: {exc}")

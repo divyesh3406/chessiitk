@@ -123,6 +123,9 @@ const Pairings = () => {
       setPlayers(data.players || []);
       setRounds(data.rounds || []);
       setStandings(data.standings || []);
+      if (typeof data.registration_count === 'number') {
+        setRegCount(data.registration_count);
+      }
 
       const fetchedRounds = data.rounds || [];
       if (fetchedRounds.length > 0) {
@@ -144,25 +147,6 @@ const Pairings = () => {
     }
   }, [cleanEventId]);
 
-  const fetchRegCount = useCallback(async () => {
-    if (!isAdmin || !token) return;
-    try {
-      const res = await fetch(`${API_BASE_URL}/api/admin/events/${cleanEventId}/pairings/registration-count`, {
-        headers: { Authorization: `Bearer ${token}` },
-      });
-      if (res.status === 401) {
-        logout();
-        return;
-      }
-      if (res.ok) {
-        const data = await res.json();
-        setRegCount(data.registered_count);
-      }
-    } catch {
-      // Ignore silent admin count error
-    }
-  }, [isAdmin, token, cleanEventId, logout]);
-
   useEffect(() => {
     let active = true;
     (async () => {
@@ -174,20 +158,6 @@ const Pairings = () => {
       active = false;
     };
   }, [fetchPairingsData]);
-
-  useEffect(() => {
-    let active = true;
-    if (isAdmin) {
-      (async () => {
-        if (active) {
-          await fetchRegCount();
-        }
-      })();
-    }
-    return () => {
-      active = false;
-    };
-  }, [isAdmin, fetchRegCount]);
 
   const showMessage = (type, text) => {
     setBanner({ type, text });
@@ -263,7 +233,6 @@ const Pairings = () => {
       const data = await parseAdminResponse(res, 'Sync failed.');
       showMessage('success', data.message);
       await fetchPairingsData(true);
-      await fetchRegCount();
     } catch (err) {
       showMessage('error', err.message);
     } finally {

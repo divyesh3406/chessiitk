@@ -139,6 +139,42 @@ class PairingsRoutesSecurityAndFlowTests(unittest.TestCase):
         self.assertNotIn("email", board["white"])
         self.assertNotIn("email", body["players"][0])
 
+    def test_public_get_pairings_auto_syncs_registrations_before_round_one(self):
+        synced_calls = []
+
+        def handler(sql, params):
+            s = " ".join(sql.split())
+            if "FROM events WHERE id" in s:
+                cols = [("id",), ("title",), ("event_type",), ("short_description",), ("event_date",), ("event_end_date",), ("event_time",), ("location",), ("format",)]
+                return [(22, "temp", "Tournament", "", date(2026, 12, 27), None, "TBA", "", "")], cols, 1
+            if "FROM tournament_configs WHERE event_id" in s:
+                cols = [("id",), ("event_id",), ("system_type",), ("total_rounds",), ("current_round",), ("initial_color",), ("status",)]
+                return [(1, 22, "fide_dutch", 5, 0, "W", "setup")], cols, 1
+            if "FROM tournament_rounds" in s:
+                return [], [], 0
+            if "FROM tournament_pairings" in s:
+                return [], [], 0
+            if "FROM tournament_players" in s:
+                cols = [("id",), ("event_id",), ("user_id",), ("name",), ("roll_no",), ("chess_username",), ("rating",), ("fide_id",), ("title",), ("seed_no",), ("is_active",)]
+                if synced_calls:
+                    return [(201, 22, 5, "Registered User", "230001", "reg_chess", 0, "", "", 1, True)], cols, 1
+                return [], cols, 0
+            return [], [], 0
+
+        def fake_sync(cur, event_id, title):
+            synced_calls.append((event_id, title))
+            return (1, 0, 1)
+
+        with patch("routes.pairings.get_db_connection", return_value=FakeConnection(handler)), \
+             patch("routes.pairings._sync_players_from_registrations", side_effect=fake_sync):
+            res = self.client.get("/api/events/22/pairings")
+
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(synced_calls, [(22, "temp")])
+        body = res.get_json()
+        self.assertEqual(len(body["players"]), 1)
+        self.assertEqual(body["players"][0]["name"], "Registered User")
+
 
 if __name__ == "__main__":
     unittest.main()
