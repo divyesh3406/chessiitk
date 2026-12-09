@@ -111,7 +111,7 @@ const OTHER_IMAGES_GLOB = import.meta.glob('../Gallery/OTHER PHOTOS/*.{png,jpg,j
 const OTHER_PHOTOS = Object.values(OTHER_IMAGES_GLOB).map(module => module.default);
 
 const DEFAULT_FEATURED_TITLE = '2nd FIDE Rated Open Rapid Chess Tournament';
-const DEFAULT_FEATURED_DESC = 'High-stakes tactical battles at IIT Kanpur. Click the photo to view the full gallery.';
+const DEFAULT_FEATURED_DESC = 'High-stakes tactical battles at IIT Kanpur.';
 
 // Keep spotlight slideshow lightweight even as more photos are added
 const SLIDESHOW_PHOTOS = FIDE_RATED_PHOTOS.length <= 8
@@ -498,7 +498,7 @@ const DEFAULT_ALBUMS = [
     tag: 'FIDE Rated',
     date: 'February 7, 2026',
     coverImage: 'fide-rated-2026',
-    description: 'High-stakes tactical battles at IIT Kanpur. Click to view the tournament gallery.'
+    description: 'IIT Kanpur\'s first ever FIDE Rated Chess Tournament.'
   }
 ];
 
