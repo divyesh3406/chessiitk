@@ -246,15 +246,31 @@ def get_registrations(event_name):
     if not verify_admin_privileges():
         return jsonify({"error": "Admin access required."}), 403
 
-    if event_name not in ('lol', 'fcl', 'grand_swiss', 'swiss'):
-        return jsonify({"error": "Invalid event selection."}), 400
-
-    table_name = "lolEntries" if event_name == 'lol' else ("grandSwissEntries" if event_name in ('grand_swiss', 'swiss') else "fclEntries")
     conn = None
     try:
         conn = get_db_connection()
         with conn.cursor() as cur:
-            cur.execute(f'SELECT id, email, name, roll_no, chess_username, contact, secondary_email, created_at FROM "{table_name}" ORDER BY created_at DESC')
+            if event_name.startswith('event_') and event_name[6:].isdigit():
+                event_id = int(event_name[6:])
+                cur.execute(
+                    """
+                    SELECT er.id, er.email, er.name, er.roll_no,
+                           COALESCE(u.chess_username, '') AS chess_username,
+                           er.contact, COALESCE(u.secondary_email, '') AS secondary_email,
+                           er.created_at
+                    FROM event_registrations er
+                    LEFT JOIN users u ON u.id = er.user_id
+                    WHERE er.event_id = %s
+                    ORDER BY er.created_at DESC
+                    """,
+                    (event_id,),
+                )
+            elif event_name in ('lol', 'fcl', 'grand_swiss', 'swiss'):
+                table_name = "lolEntries" if event_name == 'lol' else ("grandSwissEntries" if event_name in ('grand_swiss', 'swiss') else "fclEntries")
+                cur.execute(f'SELECT id, email, name, roll_no, chess_username, contact, secondary_email, created_at FROM "{table_name}" ORDER BY created_at DESC')
+            else:
+                return jsonify({"error": "Invalid event selection."}), 400
+
             columns = [col[0] for col in cur.description]
             records = [dict(zip(columns, row)) for row in cur.fetchall()]
             return jsonify(records), 200
@@ -273,15 +289,31 @@ def get_registrations_csv(event_name):
     if not verify_admin_privileges():
         return jsonify({"error": "Admin access required."}), 403
 
-    if event_name not in ('lol', 'fcl', 'grand_swiss', 'swiss'):
-        return jsonify({"error": "Invalid event selection."}), 400
-
-    table_name = "lolEntries" if event_name == 'lol' else ("grandSwissEntries" if event_name in ('grand_swiss', 'swiss') else "fclEntries")
     conn = None
     try:
         conn = get_db_connection()
         with conn.cursor() as cur:
-            cur.execute(f'SELECT email, name, roll_no, chess_username, contact, secondary_email, created_at FROM "{table_name}" ORDER BY created_at ASC')
+            if event_name.startswith('event_') and event_name[6:].isdigit():
+                event_id = int(event_name[6:])
+                cur.execute(
+                    """
+                    SELECT er.email, er.name, er.roll_no,
+                           COALESCE(u.chess_username, '') AS chess_username,
+                           er.contact, COALESCE(u.secondary_email, '') AS secondary_email,
+                           er.created_at
+                    FROM event_registrations er
+                    LEFT JOIN users u ON u.id = er.user_id
+                    WHERE er.event_id = %s
+                    ORDER BY er.created_at ASC
+                    """,
+                    (event_id,),
+                )
+            elif event_name in ('lol', 'fcl', 'grand_swiss', 'swiss'):
+                table_name = "lolEntries" if event_name == 'lol' else ("grandSwissEntries" if event_name in ('grand_swiss', 'swiss') else "fclEntries")
+                cur.execute(f'SELECT email, name, roll_no, chess_username, contact, secondary_email, created_at FROM "{table_name}" ORDER BY created_at ASC')
+            else:
+                return jsonify({"error": "Invalid event selection."}), 400
+
             rows = cur.fetchall()
 
             output = io.StringIO()
@@ -421,17 +453,22 @@ def delete_registration(event_name, record_id):
     if not verify_admin_privileges():
         return jsonify({"error": "Admin access required."}), 403
 
-    if event_name not in ('lol', 'fcl', 'grand_swiss', 'swiss'):
+    is_generic_event = event_name.startswith('event_') and event_name[6:].isdigit()
+    if not is_generic_event and event_name not in ('lol', 'fcl', 'grand_swiss', 'swiss'):
         return jsonify({"error": "Invalid event selection."}), 400
 
-    table_name = "lolEntries" if event_name == 'lol' else ("grandSwissEntries" if event_name in ('grand_swiss', 'swiss') else "fclEntries")
+    table_name = "event_registrations" if is_generic_event else ("lolEntries" if event_name == 'lol' else ("grandSwissEntries" if event_name in ('grand_swiss', 'swiss') else "fclEntries"))
     admin_email = get_jwt_identity()
     conn = None
     try:
         conn = get_db_connection()
         with conn.cursor() as cur:
             # Check if record exists
-            cur.execute(f'SELECT email, name FROM "{table_name}" WHERE id = %s', (record_id,))
+            if is_generic_event:
+                event_id = int(event_name[6:])
+                cur.execute('SELECT email, name FROM event_registrations WHERE id = %s AND event_id = %s', (record_id, event_id))
+            else:
+                cur.execute(f'SELECT email, name FROM "{table_name}" WHERE id = %s', (record_id,))
             row = cur.fetchone()
             if not row:
                 return jsonify({"error": "Registration record not found."}), 404
@@ -439,7 +476,10 @@ def delete_registration(event_name, record_id):
             email, name = row
 
             # Delete the record
-            cur.execute(f'DELETE FROM "{table_name}" WHERE id = %s', (record_id,))
+            if is_generic_event:
+                cur.execute('DELETE FROM event_registrations WHERE id = %s AND event_id = %s', (record_id, int(event_name[6:])))
+            else:
+                cur.execute(f'DELETE FROM "{table_name}" WHERE id = %s', (record_id,))
             conn.commit()
 
             # Log action

@@ -21,6 +21,7 @@ from routes.blogs import blogs_bp
 from routes.events import events_bp
 from routes.admin import admin_bp
 from email_queue import start_email_worker
+from routes.pairings import pairings_bp
 
 app = Flask(__name__)
 
@@ -65,6 +66,30 @@ def is_current_token(payload):
 def revoked_or_stale_token(_jwt_header, jwt_payload):
     return not is_current_token(jwt_payload)
 
+
+@jwt_manager.expired_token_loader
+def expired_token_response(_jwt_header, _jwt_payload):
+    msg = "Token has expired. Please log in again."
+    return jsonify({"error": msg, "msg": msg}), 401
+
+
+@jwt_manager.revoked_token_loader
+def revoked_token_response(_jwt_header, _jwt_payload):
+    msg = "Token has been revoked. Please log in again."
+    return jsonify({"error": msg, "msg": msg}), 401
+
+
+@jwt_manager.invalid_token_loader
+def invalid_token_response(_reason):
+    msg = "Invalid authentication token. Please log in again."
+    return jsonify({"error": msg, "msg": msg}), 401
+
+
+@jwt_manager.unauthorized_loader
+def missing_token_response(_reason):
+    msg = "Authentication required. Please log in."
+    return jsonify({"error": msg, "msg": msg}), 401
+
 # Limit maximum upload size to 16MB to prevent memory exhaustion / DoS
 app.config['MAX_CONTENT_LENGTH'] = 16 * 1024 * 1024
 
@@ -79,6 +104,7 @@ app.register_blueprint(auth_bp, url_prefix='/api')
 app.register_blueprint(blogs_bp, url_prefix='/api')
 app.register_blueprint(events_bp)
 app.register_blueprint(admin_bp)
+app.register_blueprint(pairings_bp)
 
 @app.before_request
 def before_request():

@@ -1,6 +1,7 @@
 from flask import Blueprint, request, jsonify
 from flask_jwt_extended import get_jwt, get_jwt_identity, jwt_required
 from config.db import get_db_connection
+from routes.pairings import sync_single_registrant_to_pairings
 from urllib.parse import urlparse
 
 events_bp = Blueprint('events', __name__)
@@ -91,7 +92,12 @@ def get_events():
                   AND es.standings_json::text <> '[]'
                   AND es.standings_json::text <> '""'
                   AND es.standings_json::text <> 'null'
-            ) as has_standings FROM events e ORDER BY e.event_date ASC
+            ) as has_standings,
+            EXISTS (
+                SELECT 1 FROM tournament_rounds tr
+                WHERE tr.event_id = e.id
+            ) as has_pairings
+            FROM events e ORDER BY e.event_date ASC
         """)
         
         columns = [col[0] for col in cur.description]
@@ -170,7 +176,7 @@ def register_for_event(event_id):
 
             cur.execute(
                 """
-                SELECT id, email, name, roll_no, contact
+                SELECT id, email, name, roll_no, contact, COALESCE(chess_username, '')
                 FROM users WHERE LOWER(email) = LOWER(%s)
                 """,
                 (email,),
@@ -188,6 +194,11 @@ def register_for_event(event_id):
                     VALUES (%s, %s, %s, %s, %s, %s, %s)
                     """,
                     (event_id, user[0], user[1], user[2], user[3], user[4], remarks),
+                )
+
+                # Sync registrant directly into tournament_players for pairings
+                sync_single_registrant_to_pairings(
+                    cur, event_id, user[0], user[2], user[3], user[1], user[5]
                 )
                 
                 # 2. If this is the Fresher's Chess League (event ID 8), also sync to legacy "fclEntries" table

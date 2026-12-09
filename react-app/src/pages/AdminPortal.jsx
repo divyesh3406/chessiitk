@@ -176,6 +176,16 @@ const AdminPortal = () => {
   useEffect(() => {
     if (activeTab === 'registrations') {
       fetchRegistrations();
+      if (eventsList.length === 0) {
+        fetch(`${API_BASE_URL}/api/events`)
+          .then(res => (res.ok ? res.json() : []))
+          .then(data => {
+            if (Array.isArray(data)) {
+              setEventsList(data.map(e => ({ id: e.id, title: e.title })).sort((a, b) => b.id - a.id));
+            }
+          })
+          .catch(() => {});
+      }
     }
   }, [activeTab, selectedRegEvent]);
 
@@ -722,6 +732,11 @@ const AdminPortal = () => {
                   <option value="grand_swiss">IITK Grand Swiss</option>
                   <option value="fcl">Fresher's Chess League</option>
                   <option value="lol">League of Legends 6.0</option>
+                  {eventsList.map((e) => (
+                    <option key={e.id} value={`event_${e.id}`}>
+                      {e.title} (Event Registrations)
+                    </option>
+                  ))}
                 </select>
               </div>
 

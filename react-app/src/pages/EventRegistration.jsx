@@ -64,7 +64,7 @@ const EventRegistration = () => {
       .then((profile) => setFormData((current) => ({
         ...current,
         name: profile.name || '',
-        rollNo: profile.rollNo || '',
+        rollNo: profile.rollNo || profile.rollno || '',
         phone: profile.contact || '',
         email: profile.email || email,
         chesscom: profile.chesscom || ''

@@ -30,7 +30,7 @@ const renderFormattedText = (text) => {
 };
 
 const MainLayout = ({ children }) => {
-  const { isLoggedIn, token } = useAuth();
+  const { isLoggedIn, token, logout } = useAuth();
   const [isBannerVisible, setIsBannerVisible] = useState(true);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [isRegisteredForLol, setIsRegisteredForLol] = useState(false);
@@ -89,6 +89,10 @@ const MainLayout = ({ children }) => {
               'Authorization': `Bearer ${token}`
             }
           });
+          if (response.status === 401) {
+            logout();
+            return;
+          }
           if (response.ok) {
             const data = await response.json();
             setIsRegisteredForLol(data.is_registered);

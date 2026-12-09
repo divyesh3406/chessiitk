@@ -31,6 +31,8 @@ const Signup = React.lazy(() => import('./pages/Signup'));
 const Login = React.lazy(() => import('./pages/Login'));
 const ForgotPassword = React.lazy(() => import('./pages/ForgotPassword'));
 const Results = React.lazy(() => import('./pages/Results'));
+const Pairings = React.lazy(() => import('./pages/Pairings'));
+const EventRegistration = React.lazy(() => import('./pages/EventRegistration'));
 const AdminPortal = React.lazy(() => import('./pages/AdminPortal'));
 
 // Premium, brand-aligned loading spinner fallback
@@ -145,6 +147,8 @@ function App() {
                 <Route path="/" element={<PageTransition><Landing /></PageTransition>} />
                 <Route path="/calendar" element={<PageTransition><Calendar /></PageTransition>} />
                 <Route path="/events" element={<PageTransition><Events /></PageTransition>} />
+                <Route path="/events/register/:id" element={<PageTransition><EventRegistration /></PageTransition>} />
+                <Route path="/events/pairings/:id" element={<PageTransition><Pairings /></PageTransition>} />
                 <Route path="/events/results/:id" element={<PageTransition><Results /></PageTransition>} />
                 <Route path="/blogs" element={<PageTransition><Blogs /></PageTransition>} />
                 <Route path="/blog/:id" element={<PageTransition><BlogPost /></PageTransition>} />

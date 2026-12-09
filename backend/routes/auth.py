@@ -655,13 +655,13 @@ def register_lol():
 
             cursor.execute(
                 """
-                SELECT email, name, roll_no, chess_username, contact, secondary_email
+                SELECT id, email, name, roll_no, chess_username, contact, secondary_email
                 FROM users WHERE LOWER(email) = LOWER(%s)
                 """,
                 (email,),
             )
             profile = cursor.fetchone()
-            if not profile or not all(profile[:5]):
+            if not profile or not all(profile[1:6]):
                 return jsonify({"error": "Complete your profile before registering."}), 400
 
             # Check if user is already registered
@@ -675,7 +675,11 @@ def register_lol():
             # Insert registration record
             cursor.execute(
                 'INSERT INTO "lolEntries" (event_id, email, name, roll_no, chess_username, contact, secondary_email) VALUES (%s, %s, %s, %s, %s, %s, %s)',
-                (event[0], profile[0], profile[1], profile[2], profile[3], profile[4], profile[5] or '')
+                (event[0], profile[1], profile[2], profile[3], profile[4], profile[5], profile[6] or '')
+            )
+            from routes.pairings import sync_single_registrant_to_pairings
+            sync_single_registrant_to_pairings(
+                cursor, event[0], profile[0], profile[2], profile[3], profile[1], profile[4]
             )
             connection.commit()
             return jsonify({"message": "Successfully registered for League of Legends 6.0!"}), 201
@@ -794,13 +798,13 @@ def register_grand_swiss():
 
             cursor.execute(
                 """
-                SELECT email, name, roll_no, chess_username, contact, secondary_email
+                SELECT id, email, name, roll_no, chess_username, contact, secondary_email
                 FROM users WHERE LOWER(email) = LOWER(%s)
                 """,
                 (email,),
             )
             profile = cursor.fetchone()
-            if not profile or not all(profile[:5]):
+            if not profile or not all(profile[1:6]):
                 return jsonify({"error": "Complete your profile before registering."}), 400
 
             # Check if user is already registered
@@ -814,7 +818,11 @@ def register_grand_swiss():
             # Insert registration record
             cursor.execute(
                 'INSERT INTO "grandSwissEntries" (event_id, email, name, roll_no, chess_username, contact, secondary_email) VALUES (%s, %s, %s, %s, %s, %s, %s)',
-                (event[0], profile[0], profile[1], profile[2], profile[3], profile[4], profile[5] or '')
+                (event[0], profile[1], profile[2], profile[3], profile[4], profile[5], profile[6] or '')
+            )
+            from routes.pairings import sync_single_registrant_to_pairings
+            sync_single_registrant_to_pairings(
+                cursor, event[0], profile[0], profile[2], profile[3], profile[1], profile[4]
             )
             connection.commit()
             return jsonify({"message": "Successfully registered for IITK Grand Swiss!"}), 201
