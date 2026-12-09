@@ -34,8 +34,22 @@ const FIDE_2526_KEYS = Object.keys(FIDE_2526_GLOB).sort((a, b) => {
 });
 const FIDE_2526_PHOTOS = FIDE_2526_KEYS.map(key => FIDE_2526_GLOB[key].default);
 
-// FIDE RATED PHOTOS is now FIDE_2526_PHOTOS for the featured spotlight at the top
-const FIDE_RATED_PHOTOS = FIDE_2526_PHOTOS;
+// Dynamically import and numerically sort (ascending, earliest-to-latest) all images in the 2nd FIDE Rated folder
+const FIDE_2627_GLOB = import.meta.glob('../Gallery/fide2627/*.{png,jpg,jpeg,PNG,JPG,JPEG,webp,WEBP}', { eager: true });
+const FIDE_2627_KEYS = Object.keys(FIDE_2627_GLOB).sort((a, b) => {
+  const matchA = a.match(/\/(\d+)\.\w+$/);
+  const matchB = b.match(/\/(\d+)\.\w+$/);
+  if (matchA && matchB) {
+    return parseInt(matchA[1], 10) - parseInt(matchB[1], 10);
+  }
+  if (matchA) return -1;
+  if (matchB) return 1;
+  return a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' });
+});
+const FIDE_2627_PHOTOS = FIDE_2627_KEYS.map(key => FIDE_2627_GLOB[key].default);
+
+// FIDE RATED PHOTOS is now FIDE_2627_PHOTOS for the featured spotlight at the top
+const FIDE_RATED_PHOTOS = FIDE_2627_PHOTOS;
 
 // Dynamically import all images in the Street Chess folder using Vite's glob import
 const STREET_CHESS_GLOB = import.meta.glob('../assets/Street Chess/*.{png,jpg,jpeg,PNG,JPG,JPEG}', { eager: true });
@@ -96,27 +110,25 @@ const GRAND_SWISS_2026_PHOTOS = GRAND_SWISS_2026_KEYS.map(key => GRAND_SWISS_202
 const OTHER_IMAGES_GLOB = import.meta.glob('../Gallery/OTHER PHOTOS/*.{png,jpg,jpeg,PNG,JPG,JPEG}', { eager: true });
 const OTHER_PHOTOS = Object.values(OTHER_IMAGES_GLOB).map(module => module.default);
 
-// Extract the specific 1-indexed photos for the spotlight slideshow
-const SLIDESHOW_PHOTOS = FIDE_RATED_PHOTOS.length >= 17
-  ? [
-    FIDE_RATED_PHOTOS[0],   // Photo 1
-    FIDE_RATED_PHOTOS[2],   // Photo 3
-    FIDE_RATED_PHOTOS[13],  // Photo 13
-    FIDE_RATED_PHOTOS[15],  // Photo 15
-    FIDE_RATED_PHOTOS[17],  // Photo 17
-    FIDE_RATED_PHOTOS[FIDE_RATED_PHOTOS.length - 1] // Last photo
-  ]
-  : FIDE_RATED_PHOTOS;
+const DEFAULT_FEATURED_TITLE = '2nd FIDE Rated Open Rapid Chess Tournament';
+const DEFAULT_FEATURED_DESC = 'High-stakes tactical battles at IIT Kanpur. Click the photo to view the full gallery.';
+
+// Keep spotlight slideshow lightweight even as more photos are added
+const SLIDESHOW_PHOTOS = FIDE_RATED_PHOTOS.length <= 8
+  ? FIDE_RATED_PHOTOS
+  : Array.from({ length: 8 }, (_, idx) =>
+      FIDE_RATED_PHOTOS[Math.floor((idx * (FIDE_RATED_PHOTOS.length - 1)) / 7)]
+    );
 
 // Segment other photos to make sure every static event has a functional gallery of 4-5 images
 const GALLERY_IMAGES = [
   {
     id: 1,
     category: 'Tournaments',
-    title: 'SBI GIC Ltd. Presents FIDE Rated Open Rapid Chess Tournament 2026',
-    image: tournamentImg,
+    title: DEFAULT_FEATURED_TITLE,
+    image: FIDE_RATED_PHOTOS.length > 0 ? FIDE_RATED_PHOTOS[0] : tournamentImg,
     photos: FIDE_RATED_PHOTOS,
-    description: 'High-stakes tactical battles at IIT Kanpur. Click the photo to view the full gallery.'
+    description: DEFAULT_FEATURED_DESC
   },
   {
     id: 2,
@@ -478,6 +490,15 @@ const DEFAULT_ALBUMS = [
     date: 'October 2026',
     coverImage: 'grand-swiss-2026',
     description: 'The ultimate showdown among the freshers.'
+  },
+  {
+    id: 'fide-rated-2026',
+    category: 'Tournaments',
+    title: 'SBI GIC Ltd. Presents FIDE Rated Open Rapid Chess Tournament 2026',
+    tag: 'FIDE Rated',
+    date: 'February 7, 2026',
+    coverImage: 'fide-rated-2026',
+    description: 'High-stakes tactical battles at IIT Kanpur. Click to view the tournament gallery.'
   }
 ];
 
@@ -527,6 +548,11 @@ const resolveAlbumPhotos = (key) => {
       return {
         photos: GRAND_SWISS_2026_PHOTOS,
         coverImage: GRAND_SWISS_2026_PHOTOS.length > 0 ? GRAND_SWISS_2026_PHOTOS[0] : workshopImg
+      };
+    case 'fide-rated-2026':
+      return {
+        photos: FIDE_2526_PHOTOS,
+        coverImage: FIDE_2526_PHOTOS.length > 0 ? FIDE_2526_PHOTOS[0] : tournamentImg
       };
     default:
       return { photos: [], coverImage: workshopImg };
@@ -715,12 +741,20 @@ const Gallery = () => {
   // Database states
   const [carouselImages, setCarouselImages] = useState([]);
   const [isEditingFeatured, setIsEditingFeatured] = useState(false);
-  const [featuredTitle, setFeaturedTitle] = useState("Loading...");
-  const [featuredDesc, setFeaturedDesc] = useState("Loading...");
+  const [featuredTitle, setFeaturedTitle] = useState(DEFAULT_FEATURED_TITLE);
+  const [featuredDesc, setFeaturedDesc] = useState(DEFAULT_FEATURED_DESC);
   const [fideRatedPhotos, setFideRatedPhotos] = useState([]);
   const [clubMemoriesPhotos, setClubMemoriesPhotos] = useState([]);
   const [galleryCards, setGalleryCards] = useState([]);
   const [isLoading, setIsLoading] = useState(true);
+
+  // Apply backend featured config only when it has been updated beyond the legacy 2026 tournament
+  const applyFeaturedConfig = (configData) => {
+    if (configData?.featured_title && !/FIDE Rated Open Rapid Chess Tournament 2026/i.test(configData.featured_title)) {
+      setFeaturedTitle(configData.featured_title);
+      if (configData.featured_desc) setFeaturedDesc(configData.featured_desc);
+    }
+  };
 
   // Fetch gallery archives from backend API
   const fetchGallery = async () => {
@@ -750,8 +784,7 @@ const Gallery = () => {
       let configData = null;
       if (configResponse.ok) {
         configData = await configResponse.json();
-        setFeaturedTitle(configData.featured_title);
-        setFeaturedDesc(configData.featured_desc);
+        applyFeaturedConfig(configData);
       }
 
       globalCache.gallery = { fide, memories, data, configData };
@@ -771,8 +804,7 @@ const Gallery = () => {
         setClubMemoriesPhotos(memories || []);
         setGalleryCards(data || []);
         if (configData) {
-          setFeaturedTitle(configData.featured_title);
-          setFeaturedDesc(configData.featured_desc);
+          applyFeaturedConfig(configData);
         }
       } else if (Array.isArray(cached)) {
         const formatUrl = (url) => {
@@ -919,7 +951,7 @@ const Gallery = () => {
 
   const handleSpotlightClick = () => {
     if (SLIDESHOW_PHOTOS.length === 0) return;
-    openExhibition(FIDE_RATED_PHOTOS, 'SBI GIC Ltd. Presents FIDE Rated Open Rapid Chess Tournament 2026');
+    openExhibition(FIDE_RATED_PHOTOS, featuredTitle || DEFAULT_FEATURED_TITLE);
   };
 
   const openExhibition = (photos, title) => {
