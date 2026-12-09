@@ -152,7 +152,7 @@ const GALLERY_IMAGES = [
     title: 'IITK Grand Swiss',
     image: img4,
     photos: GRAND_SWISS_PHOTOS,
-    description: 'The road to the Candidates starts here. Click to view the tournament gallery.'
+    description: 'The road to the Candidates starts here.'
   },
   {
     id: 5,
