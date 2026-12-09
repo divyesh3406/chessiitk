@@ -226,6 +226,44 @@ const CURRENT_YEAR_EVENTS = [
   }
 ];
 
+const downloadGalleryImage = async (photoUrl, pageNumber) => {
+  if (!photoUrl) return;
+  const fallbackName = `chessclub-iitk-photo-${pageNumber || 'image'}.jpg`;
+  let filename = fallbackName;
+  try {
+    const cleanPath = photoUrl.split('?')[0].split('#')[0];
+    const lastSeg = cleanPath.substring(cleanPath.lastIndexOf('/') + 1);
+    if (lastSeg && /\.(png|jpe?g|webp|gif)$/i.test(lastSeg)) {
+      filename = decodeURIComponent(lastSeg);
+    }
+  } catch {
+    // Use fallback filename
+  }
+
+  try {
+    const response = await fetch(photoUrl, { mode: 'cors' });
+    if (!response.ok) throw new Error('Fetch failed');
+    const blob = await response.blob();
+    const objectUrl = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = objectUrl;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
+  } catch {
+    const link = document.createElement('a');
+    link.href = photoUrl;
+    link.download = filename;
+    link.target = '_blank';
+    link.rel = 'noopener noreferrer';
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+  }
+};
+
 // 3D Diary Book Single Page Component (Club Memories)
 const DiaryPage = ({ photoUrl, pageNumber, isLeftPage, isAdmin, photoIdx, onDelete, onReplace }) => {
   if (!photoUrl) {
@@ -257,6 +295,19 @@ const DiaryPage = ({ photoUrl, pageNumber, isLeftPage, isAdmin, photoIdx, onDele
             className="max-w-full max-h-full object-contain rounded"
             draggable="false"
           />
+          {/* Download Photo Button (Available to all visitors) */}
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              downloadGalleryImage(photoUrl, pageNumber);
+            }}
+            className="absolute top-2 left-2 z-30 w-8 h-8 rounded-lg bg-black/65 hover:bg-primary text-white hover:text-[#3c2f00] border border-white/15 hover:border-primary flex items-center justify-center backdrop-blur-sm opacity-90 hover:opacity-100 transition-all duration-200 shadow-lg cursor-pointer"
+            title="Download Photo"
+            aria-label="Download Photo"
+          >
+            <span className="material-symbols-outlined text-[18px]">download</span>
+          </button>
           {/* Admin Overlays */}
           {isAdmin && (
             <div className="absolute top-2 right-2 flex gap-1.5 opacity-0 group-hover/photo:opacity-100 transition-opacity duration-200 bg-black/60 p-1.5 rounded-lg backdrop-blur-sm z-30">
