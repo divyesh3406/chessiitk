@@ -91,7 +91,12 @@ def get_events():
                   AND es.standings_json::text <> '[]'
                   AND es.standings_json::text <> '""'
                   AND es.standings_json::text <> 'null'
-            ) as has_standings FROM events e ORDER BY e.event_date ASC
+            ) as has_standings,
+            EXISTS (
+                SELECT 1 FROM tournament_rounds tr
+                WHERE tr.event_id = e.id
+            ) as has_pairings
+            FROM events e ORDER BY e.event_date ASC
         """)
         
         columns = [col[0] for col in cur.description]

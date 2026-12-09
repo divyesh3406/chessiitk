@@ -203,4 +203,71 @@ CREATE UNIQUE INDEX IF NOT EXISTS grand_swiss_entries_event_email_unique
 
 ALTER TABLE "grandSwissEntries" ENABLE ROW LEVEL SECURITY;
 
+-- Tournament Pairing System Tables
+CREATE TABLE IF NOT EXISTS tournament_configs (
+    id SERIAL PRIMARY KEY,
+    event_id INTEGER NOT NULL UNIQUE REFERENCES events(id) ON DELETE CASCADE,
+    system_type VARCHAR(30) NOT NULL DEFAULT 'fide_dutch',
+    total_rounds INTEGER NOT NULL DEFAULT 5 CHECK (total_rounds >= 1 AND total_rounds <= 20),
+    current_round INTEGER NOT NULL DEFAULT 0 CHECK (current_round >= 0),
+    initial_color VARCHAR(1) NOT NULL DEFAULT 'W' CHECK (initial_color IN ('W', 'B')),
+    status VARCHAR(20) NOT NULL DEFAULT 'setup' CHECK (status IN ('setup', 'ongoing', 'completed')),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS tournament_players (
+    id SERIAL PRIMARY KEY,
+    event_id INTEGER NOT NULL REFERENCES events(id) ON DELETE CASCADE,
+    user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    name VARCHAR(255) NOT NULL,
+    roll_no VARCHAR(50) NOT NULL DEFAULT '',
+    email VARCHAR(255) NOT NULL DEFAULT '',
+    chess_username VARCHAR(100) NOT NULL DEFAULT '',
+    rating INTEGER NOT NULL DEFAULT 0,
+    fide_id VARCHAR(50) NOT NULL DEFAULT '',
+    title VARCHAR(10) NOT NULL DEFAULT '',
+    seed_no INTEGER NOT NULL DEFAULT 0,
+    is_active BOOLEAN NOT NULL DEFAULT TRUE,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS tournament_players_event_user_unique
+    ON tournament_players (event_id, user_id)
+    WHERE user_id IS NOT NULL;
+
+CREATE UNIQUE INDEX IF NOT EXISTS tournament_players_event_email_unique
+    ON tournament_players (event_id, LOWER(email))
+    WHERE email <> '';
+
+CREATE TABLE IF NOT EXISTS tournament_rounds (
+    id SERIAL PRIMARY KEY,
+    event_id INTEGER NOT NULL REFERENCES events(id) ON DELETE CASCADE,
+    round_number INTEGER NOT NULL CHECK (round_number >= 1),
+    status VARCHAR(20) NOT NULL DEFAULT 'paired' CHECK (status IN ('paired', 'completed')),
+    paired_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    completed_at TIMESTAMPTZ DEFAULT NULL,
+    UNIQUE (event_id, round_number)
+);
+
+CREATE TABLE IF NOT EXISTS tournament_pairings (
+    id SERIAL PRIMARY KEY,
+    event_id INTEGER NOT NULL REFERENCES events(id) ON DELETE CASCADE,
+    round_number INTEGER NOT NULL CHECK (round_number >= 1),
+    board_number INTEGER NOT NULL CHECK (board_number >= 1),
+    white_player_id INTEGER NOT NULL REFERENCES tournament_players(id) ON DELETE CASCADE,
+    black_player_id INTEGER REFERENCES tournament_players(id) ON DELETE CASCADE,
+    result VARCHAR(20) NOT NULL DEFAULT '*'
+        CHECK (result IN ('*', '1-0', '0-1', '1/2-1/2', '1-0F', '0-1F', '0-0F', 'BYE', 'HALF_BYE', 'ZERO_BYE')),
+    is_bye BOOLEAN NOT NULL DEFAULT FALSE,
+    notes VARCHAR(255) NOT NULL DEFAULT '',
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE (event_id, round_number, board_number)
+);
+
+ALTER TABLE tournament_configs ENABLE ROW LEVEL SECURITY;
+ALTER TABLE tournament_players ENABLE ROW LEVEL SECURITY;
+ALTER TABLE tournament_rounds ENABLE ROW LEVEL SECURITY;
+ALTER TABLE tournament_pairings ENABLE ROW LEVEL SECURITY;
+
 

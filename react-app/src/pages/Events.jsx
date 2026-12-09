@@ -99,6 +99,28 @@ const Events = () => {
   const [grandSwissRegSuccess, setGrandSwissRegSuccess] = useState(false);
   const [isSubmittingGrandSwiss, setIsSubmittingGrandSwiss] = useState(false);
   const [isFetchingGrandSwissProfile, setIsFetchingGrandSwissProfile] = useState(false);
+  const [myRegisteredEventIds, setMyRegisteredEventIds] = useState([]);
+
+  useEffect(() => {
+    if (isLoggedIn && token) {
+      fetch(`${API_BASE_URL}/api/events/my-registrations`, {
+        headers: { Authorization: `Bearer ${token}` }
+      })
+        .then(res => {
+          if (res.status === 401) {
+            logout();
+            return [];
+          }
+          return res.ok ? res.json() : [];
+        })
+        .then(ids => {
+          if (Array.isArray(ids)) setMyRegisteredEventIds(ids);
+        })
+        .catch(() => {});
+    } else {
+      setMyRegisteredEventIds([]);
+    }
+  }, [isLoggedIn, token, logout]);
 
   useEffect(() => {
     if (isGrandSwissModalOpen || isLolModalOpen || isFclModalOpen || isModalOpen) {
@@ -121,6 +143,10 @@ const Events = () => {
               'Authorization': `Bearer ${token}`
             }
           });
+          if (response.status === 401) {
+            logout();
+            return;
+          }
           if (response.ok) {
             const data = await response.json();
             setIsRegisteredForLol(data.is_registered);
@@ -133,7 +159,7 @@ const Events = () => {
     } else {
       setIsRegisteredForLol(false);
     }
-  }, [isLoggedIn, token]);
+  }, [isLoggedIn, token, logout]);
 
   // Check FCL registration status
   useEffect(() => {
@@ -145,6 +171,10 @@ const Events = () => {
               'Authorization': `Bearer ${token}`
             }
           });
+          if (response.status === 401) {
+            logout();
+            return;
+          }
           if (response.ok) {
             const data = await response.json();
             setIsRegisteredForFcl(data.is_registered);
@@ -157,7 +187,7 @@ const Events = () => {
     } else {
       setIsRegisteredForFcl(false);
     }
-  }, [isLoggedIn, token]);
+  }, [isLoggedIn, token, logout]);
 
   // Check Grand Swiss registration status
   useEffect(() => {
@@ -169,6 +199,10 @@ const Events = () => {
               'Authorization': `Bearer ${token}`
             }
           });
+          if (response.status === 401) {
+            logout();
+            return;
+          }
           if (response.ok) {
             const data = await response.json();
             setIsRegisteredForGrandSwiss(data.is_registered);
@@ -181,7 +215,7 @@ const Events = () => {
     } else {
       setIsRegisteredForGrandSwiss(false);
     }
-  }, [isLoggedIn, token]);
+  }, [isLoggedIn, token, logout]);
 
   // Handle auto-opening registration modal from landing page announcement popup
   useEffect(() => {
@@ -496,6 +530,8 @@ const Events = () => {
        fullDesc: dbEvent.event_briefing,
        register_link: dbEvent.register_link,
        imageUrl: dbEvent.image_url,
+       has_standings: Boolean(dbEvent.has_standings),
+       has_pairings: Boolean(dbEvent.has_pairings),
        schedule: [] 
     }));
   };
@@ -563,15 +599,15 @@ const Events = () => {
     }
 
     setFormData({
-      title: event.title,
-      event_type: event.tag,
-      short_description: event.shortDesc,
-      event_briefing: event.fullDesc,
-      event_date: formattedDate,
+      title: event.title || '',
+      event_type: event.tag || 'Tournament',
+      short_description: event.shortDesc || '',
+      event_briefing: event.fullDesc || '',
+      event_date: formattedDate || '',
       event_end_date: formattedEndDate,
-      event_time: event.time,
-      location: event.location,
-      format: event.format,
+      event_time: event.time || '',
+      location: event.location || '',
+      format: event.format || '',
       register_link: event.register_link || ''
     });
     
@@ -587,16 +623,30 @@ const Events = () => {
     if (isDbEvent) {
       const realId = eventId.replace('db-', '');
       try {
-        await fetch(`${API_BASE_URL}/api/events/${realId}`, {
+        const response = await fetch(`${API_BASE_URL}/api/events/${realId}`, {
           method: 'DELETE',
           headers: { 'Authorization': `Bearer ${token}` }
         });
+        if (response.status === 401) {
+          logout();
+          alert("Your session has expired. Please sign in again.");
+          navigate('/login?redirect=/events');
+          return;
+        }
+        if (!response.ok) {
+          const errData = await response.json().catch(() => ({}));
+          alert(`Failed to delete event: ${errData.error || errData.msg || `Server error (${response.status})`}`);
+          return;
+        }
       } catch (error) {
         console.error("Failed to delete from database:", error);
+        alert("Network error: Could not reach the server to delete this event.");
+        return;
       }
     }
 
     setEvents(prev => prev.filter(e => e.id !== eventId));
+    globalCache.events = null;
     setExpandedId(null);
   };
 
@@ -626,6 +676,13 @@ const Events = () => {
         body: JSON.stringify(sanitizedFormData)
       });
 
+      if (response.status === 401) {
+        logout();
+        alert("Your session has expired. Please sign in again.");
+        navigate('/login?redirect=/events');
+        return;
+      }
+
       if (response.ok) {
         alert(`Event ${editingEventId ? 'updated' : 'created'} successfully!`);
         setIsModalOpen(false);
@@ -648,29 +705,15 @@ const Events = () => {
         // Re-fetch events
         const updatedResponse = await fetch(`${API_BASE_URL}/api/events`);
         if (updatedResponse.ok) {
-           const dbEvents = await updatedResponse.json();
-           const formattedDbEvents = dbEvents.map(dbEvent => ({
-             id: `db-${dbEvent.id}`,
-             title: dbEvent.title,  
-             date: dbEvent.event_date,
-             endDate: dbEvent.event_end_date,
-             tag: dbEvent.event_type,
-             time: dbEvent.event_time,
-             location: dbEvent.location,
-             format: dbEvent.format,
-             shortDesc: dbEvent.short_description,
-             fullDesc: dbEvent.event_briefing,
-             register_link: dbEvent.register_link,
-             imageUrl: dbEvent.image_url,
-             schedule: [] 
-          }));
+          const dbEvents = await updatedResponse.json();
+          globalCache.events = dbEvents;
+          const formattedDbEvents = formatDbEvents(dbEvents);
           formattedDbEvents.sort((a, b) => new Date(a.date) - new Date(b.date));
           setEvents(formattedDbEvents);
-          globalCache.events = formattedDbEvents;
         }
       } else {
         const errData = await response.json().catch(() => ({}));
-        alert(`Failed to ${editingEventId ? 'update' : 'create'} event: ${errData.error || `Server error (${response.status})`}`);
+        alert(`Failed to ${editingEventId ? 'update' : 'create'} event: ${errData.error || errData.msg || `Server error (${response.status})`}`);
       }
     } catch (error) {
       console.error("Failed to save event:", error);
@@ -876,15 +919,28 @@ const Events = () => {
                           >
                             VIEW STANDINGS
                           </Link>
+                          {event.has_pairings && (
+                            <Link
+                              to={`/events/pairings/${event.id}`}
+                              className="block w-full text-center bg-surface-container-high text-primary border border-primary/35 py-3 rounded-xl font-bold hover:bg-primary/10 transition-colors text-xs font-label uppercase tracking-widest"
+                            >
+                              VIEW PAIRINGS
+                            </Link>
+                          )}
                         </div>
                       );
                     }
 
                     const isFclEvent = event.title.toLowerCase().includes("fresher");
                     const isGrandSwissEvent = event.title.toLowerCase().includes("swiss");
+                    const isCandidateEvent = event.title.toLowerCase().includes("candidate");
+                    const numericEventId = Number(String(event.id).replace('db-', ''));
+                    const isRegisteredGeneric = myRegisteredEventIds.includes(numericEventId);
+
+                    let registrationAction = null;
 
                     if (isLolEvent) {
-                      return isRegisteredForLol ? (
+                      registrationAction = isRegisteredForLol ? (
                         <button
                           disabled
                           className="block w-full text-center bg-surface-container-high text-on-surface-variant/60 py-3 rounded-xl font-bold cursor-not-allowed border border-outline-variant/20 text-xs font-label uppercase tracking-widest"
@@ -900,10 +956,8 @@ const Events = () => {
                           {isFetchingLolProfile ? "LOADING PROFILE..." : "REGISTER"}
                         </button>
                       );
-                    }
-
-                    if (isFclEvent) {
-                      return isRegisteredForFcl ? (
+                    } else if (isFclEvent) {
+                      registrationAction = isRegisteredForFcl ? (
                         <button
                           disabled
                           className="block w-full text-center bg-surface-container-high text-on-surface-variant/60 py-3 rounded-xl font-bold cursor-not-allowed border border-outline-variant/20 text-xs font-label uppercase tracking-widest"
@@ -919,23 +973,17 @@ const Events = () => {
                           {isFetchingFclProfile ? "LOADING PROFILE..." : "REGISTER"}
                         </button>
                       );
-                    }
-
-                    if (isGrandSwissEvent) {
-                      return isRegisteredForGrandSwiss ? (
+                    } else if (isGrandSwissEvent) {
+                      registrationAction = isRegisteredForGrandSwiss ? (
                         <button
                           disabled
                           className="block w-full text-center bg-surface-container-high text-on-surface-variant/60 py-3 rounded-xl font-bold cursor-not-allowed border border-outline-variant/20 text-xs font-label uppercase tracking-widest"
                         >
                           REGISTERED ✓
                         </button>
-                      ) : (
-                        null
-                      );
-                    }
-
-                    if (event.register_link) {
-                      return (
+                      ) : null;
+                    } else if (event.register_link) {
+                      registrationAction = (
                         <a 
                           href={event.register_link} 
                           target="_blank" 
@@ -945,9 +993,39 @@ const Events = () => {
                           REGISTER
                         </a>
                       );
+                    } else if (event.tag === 'Tournament' && !isCandidateEvent) {
+                      registrationAction = isRegisteredGeneric ? (
+                        <button
+                          disabled
+                          className="block w-full text-center bg-surface-container-high text-on-surface-variant/60 py-3 rounded-xl font-bold cursor-not-allowed border border-outline-variant/20 text-xs font-label uppercase tracking-widest"
+                        >
+                          REGISTERED ✓
+                        </button>
+                      ) : (
+                        <Link
+                          to={isLoggedIn ? `/events/register/${event.id}` : '/login'}
+                          className="block w-full text-center bg-primary text-[#3c2f00] py-3 rounded-xl font-bold hover:bg-[#d4af37] transition-colors text-xs font-label uppercase tracking-widest shadow-md shadow-primary/10"
+                        >
+                          REGISTER
+                        </Link>
+                      );
                     }
 
-                    return null;
+                    return (
+                      <div className="space-y-3">
+                        {registrationAction}
+                        <Link
+                          to={`/events/pairings/${event.id}`}
+                          className={`block w-full text-center py-3 rounded-xl font-bold transition-colors text-xs font-label uppercase tracking-widest ${
+                            registrationAction
+                              ? 'bg-surface-container-high text-primary border border-primary/35 hover:bg-primary/10'
+                              : 'bg-primary text-[#3c2f00] hover:bg-[#d4af37] shadow-md shadow-primary/10'
+                          }`}
+                        >
+                          VIEW PAIRINGS
+                        </Link>
+                      </div>
+                    );
                   })()}
                 </div>
               </div>
