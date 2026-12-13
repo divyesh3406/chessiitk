@@ -576,6 +576,7 @@ const Pairings = () => {
                   type="button"
                   onClick={handleSyncPlayers}
                   disabled={busyAction !== ''}
+                  title="New registrations sync automatically. Use this to refresh edited player profiles or pull late registrants after Round 1."
                   className="px-4 py-2 rounded-xl bg-surface-container border border-outline-variant/30 text-on-surface hover:border-primary/50 hover:text-primary text-xs font-bold uppercase tracking-wider transition-colors flex items-center gap-2 disabled:opacity-50"
                 >
                   <span className="material-symbols-outlined text-sm">sync</span>

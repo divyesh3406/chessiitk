@@ -208,16 +208,24 @@ const EventRegistration = () => {
             <div className="w-20 h-20 rounded-full bg-primary/10 border-2 border-primary flex items-center justify-center mb-6 text-primary shadow-[0_0_30px_rgba(212,175,55,0.2)]">
               <span className="material-symbols-outlined text-4xl">check</span>
             </div>
-            <h2 className="text-3xl font-serif text-on-surface mb-3">RSVP Confirmed</h2>
+            <h2 className="text-3xl font-serif text-on-surface mb-3">Registration Confirmed</h2>
             <p className="text-sm text-on-surface-variant max-w-sm leading-relaxed mb-8">
-              Your details have been registered into the official ledger. Please verify your inbox for further scheduling protocol.
+              You are registered for this tournament. Please check your name in the live standings.
             </p>
-            <Link
-              to="/events"
-              className="px-8 py-3 bg-[#1c1b1b] border border-outline-variant/30 text-on-surface hover:border-primary/50 hover:text-primary transition-all rounded-lg text-xs font-bold uppercase tracking-widest"
-            >
-              Return to Events
-            </Link>
+            <div className="flex flex-wrap items-center justify-center gap-3">
+              <Link
+                to={`/events/${String(event.id).replace('db-', '')}/pairings`}
+                className="px-7 py-3 bg-primary text-on-primary hover:bg-[#d4af37] transition-all rounded-lg text-xs font-bold uppercase tracking-widest"
+              >
+                View Live Standings
+              </Link>
+              <Link
+                to="/events"
+                className="px-7 py-3 bg-[#1c1b1b] border border-outline-variant/30 text-on-surface hover:border-primary/50 hover:text-primary transition-all rounded-lg text-xs font-bold uppercase tracking-widest"
+              >
+                Return to Events
+              </Link>
+            </div>
           </div>
         ) : (
           /* FORM STATE */
