@@ -351,7 +351,7 @@ def get_users():
     try:
         conn = get_db_connection()
         with conn.cursor() as cur:
-            cur.execute("SELECT id, email, name, roll_no, chess_username, contact, gender, is_admin, created_at FROM users ORDER BY created_at DESC")
+            cur.execute("SELECT id, email, name, roll_no, chess_username, contact, gender, is_admin, created_at, COALESCE(iitk_rating, 1000.0) AS iitk_rating, COALESCE(iitk_rd, 350.0) AS iitk_rd, COALESCE(iitk_games_played, 0) AS iitk_games_played FROM users ORDER BY created_at DESC")
             columns = [col[0] for col in cur.description]
             users = [dict(zip(columns, row)) for row in cur.fetchall()]
             return jsonify(users), 200

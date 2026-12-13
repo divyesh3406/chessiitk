@@ -422,6 +422,24 @@ const Pairings = () => {
     }
   };
 
+  const handleApplyGlicko2Ratings = async () => {
+    if (!window.confirm('Apply Glicko-2 IITK rating updates for all played games in this tournament? This can only be applied once.')) return;
+    setBusyAction('apply-ratings');
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/admin/events/${cleanEventId}/pairings/apply-ratings`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      const data = await parseAdminResponse(res, 'Failed to apply Glicko-2 ratings.');
+      showMessage('success', data.message);
+      await fetchPairingsData(true);
+    } catch (err) {
+      showMessage('error', err.message);
+    } finally {
+      setBusyAction('');
+    }
+  };
+
   if (loading) {
     return (
       <div className="min-h-[70vh] flex flex-col items-center justify-center">
@@ -464,6 +482,11 @@ const Pairings = () => {
               <span className="px-2.5 py-1 rounded-md bg-primary/15 text-primary border border-primary/30 font-bold">
                 FIDE Dutch Swiss
               </span>
+              {eventInfo.is_rated === false && (
+                <span className="px-2.5 py-1 rounded-md bg-surface-container-high text-on-surface-variant border border-outline-variant/25 font-bold">
+                  Unrated
+                </span>
+              )}
               <span className="text-on-surface-variant">
                 {formatDateRange(eventInfo.event_date, eventInfo.event_end_date)}
               </span>
@@ -584,6 +607,27 @@ const Pairings = () => {
                   >
                     Delete Round {latestRoundNum}
                   </button>
+                )}
+
+                {latestRoundNum > 0 && (
+                  eventInfo.is_rated === false ? (
+                    <span className="px-3.5 py-2 rounded-xl bg-surface-container-high border border-outline-variant/20 text-on-surface-variant text-xs font-bold uppercase tracking-wider">
+                      Unrated Tournament (Ratings Disabled)
+                    </span>
+                  ) : config.ratings_applied ? (
+                    <span className="px-3.5 py-2 rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 text-xs font-bold uppercase tracking-wider">
+                      IITK Ratings Applied ✓
+                    </span>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={handleApplyGlicko2Ratings}
+                      disabled={busyAction !== ''}
+                      className="px-4 py-2 rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 hover:bg-emerald-500/25 text-xs font-bold uppercase tracking-wider transition-colors disabled:opacity-50"
+                    >
+                      {busyAction === 'apply-ratings' ? 'Applying Ratings...' : 'Apply IITK Ratings'}
+                    </button>
+                  )
                 )}
               </div>
             </div>

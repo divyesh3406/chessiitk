@@ -10,7 +10,6 @@ import adityaImg from "../assets/secretaries/aditya.jpg";
 import akshatImg from "../assets/secretaries/akshat.jpeg";
 import anantImg from "../assets/secretaries/anant.jpeg";
 import arhamImg from "../assets/secretaries/arham.jpeg";
-import arushImg from "../assets/secretaries/arush.jpg";
 import aryanImg from "../assets/secretaries/aryan.jpeg";
 import divyeshImg from "../assets/secretaries/divyesh.jpeg";
 import furzaanImg from "../assets/secretaries/furzaan.png";
@@ -22,12 +21,10 @@ import mayankBhakhandImg from "../assets/secretaries/mayank_bhakhand.jpeg";
 import mayankGautamImg from "../assets/secretaries/mayank_gautam.webp";
 import miteshJethawaImg from "../assets/secretaries/mitesh.jpg";
 import nishantImg from "../assets/secretaries/nishant.jpg";
-import piyushImg from "../assets/secretaries/piyush.jpg";
 import prajwalImg from "../assets/secretaries/prajwal.jpeg";
 import pratikImg from "../assets/secretaries/pratik.jpg";
 import swayamImg from "../assets/secretaries/swayam.JPG";
 import siddhantImg from "../assets/secretaries/siddhant.jpg";
-import dipinImg from "../assets/secretaries/dipin.jpg";
 import lakshyaImg from "../assets/secretaries/lakshya.jpg";
 import Footer from '../components/Footer';
 const COORDINATORS = [
@@ -131,16 +128,6 @@ const SECRETARIES = [
     linkedin: "https://www.linkedin.com/in/arham-nadeem-043b35369/"
   },
   {
-    id: "sec-5",
-    name: "Arush Jain",
-    role: "Secretary",
-    funnyDescription: `"My opening preparation lasts longer than my actual games."`,
-    image: arushImg,
-    email: "arushj24@iitk.ac.in",
-    instagram: "https://www.instagram.com/arush_jain/",
-    linkedin: "https://www.linkedin.com/in/arush-jain/"
-  },
-  {
     id: "sec-6",
     name: "Aryan Kurade",
     role: "Secretary",
@@ -149,17 +136,6 @@ const SECRETARIES = [
     email: "skaryan25@iitk.ac.in",
     instagram: "https://www.instagram.com/aryankyayaar._?igsh=a28yZGI4ZmNwa2pz",
     linkedin: "https://www.linkedin.com/in/aryankurade?utm_source=share_via&utm_content=profile&utm_medium=member_android"
-  },
-
-  {
-    id: "sec-9",
-    name: "Dipin Pandey",
-    role: "Secretary",
-    funnyDescription: `"In my defence, the knight jumped out of nowhere."`,
-    image: dipinImg,
-    email: "dipinp24@iitk.ac.in",
-    instagram: "https://www.instagram.com/dipin_pandey/",
-    linkedin: "https://www.linkedin.com/in/dipin-pandey/"
   },
   {
     id: "sec-10",
@@ -240,16 +216,6 @@ const SECRETARIES = [
     email: "nishantkr25@iitk.ac.in",
     instagram: "https://www.instagram.com/kalonianishant/",
     // linkedin: "https://www.linkedin.com/in/nishant/"
-  },
-  {
-    id: "sec-20",
-    name: "Piyush Agarwal",
-    role: "Secretary",
-    funnyDescription: `"The only thing I calculate accurately is how much rating I'm about to lose."`,
-    image: piyushImg,
-    email: "piyushag25@iitk.ac.in",
-    instagram: "https://www.instagram.com/piyush.iitk?igsh=MXdjcHFmcjUwOHQ0Yg==",
-    linkedin: "https://www.linkedin.com/in/piyush-agarwal-733926393?utm_source=share_via&utm_content=profile&utm_medium=member_android"
   },
   {
     id: "sec-21",

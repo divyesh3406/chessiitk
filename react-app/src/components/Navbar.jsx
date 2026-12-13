@@ -29,6 +29,7 @@ const Navbar = () => {
     { name: 'Home', path: '/' },
     { name: 'Calendar', path: '/calendar' },
     { name: 'Events', path: '/events' },
+    { name: 'Leaderboard', path: '/leaderboard' },
     { name: 'Blogs', path: '/blogs' },
     { name: 'Gallery', path: '/gallery' },
     { name: 'Contact Us', path: '/contact' },
@@ -71,7 +72,7 @@ const Navbar = () => {
       </motion.div>
 
       {/* Center: Navigation Links */}
-      <div className="hidden md:flex items-center gap-10">
+      <div className="hidden md:flex items-center gap-6 lg:gap-8">
         {navLinks.map((link) => (
           <NavLink
             key={link.name}

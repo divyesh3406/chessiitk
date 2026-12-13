@@ -10,6 +10,7 @@ from psycopg.rows import dict_row
 import requests
 from config.db import get_db_connection
 from flask_jwt_extended import jwt_required, get_jwt_identity
+from player_stats import compute_player_profile_stats
 from security_controls import consume_rate_limit, get_client_address, verify_recaptcha
 
 # 1. ALWAYS initialize the Blueprint first!
@@ -485,7 +486,13 @@ def get_user_profile(email):
     try:
         connection = get_db_connection()
         with connection.cursor(row_factory=dict_row) as cursor:
-            sql = "SELECT name, roll_no AS rollNo, contact, email, chess_username AS chesscom, avatar, secondary_email FROM users WHERE LOWER(email) = LOWER(%s) OR LOWER(secondary_email) = LOWER(%s)"
+            sql = """
+                SELECT name, roll_no AS rollNo, contact, email, chess_username AS chesscom, avatar, secondary_email,
+                       COALESCE(iitk_rating, 1000.0) AS iitk_rating,
+                       COALESCE(iitk_rd, 350.0) AS iitk_rd,
+                       COALESCE(iitk_games_played, 0) AS iitk_games_played
+                FROM users WHERE LOWER(email) = LOWER(%s) OR LOWER(secondary_email) = LOWER(%s)
+            """
             cursor.execute(sql, (email_clean, email_clean))
             profile = cursor.fetchone()
 
@@ -496,6 +503,45 @@ def get_user_profile(email):
 
     except Exception as e:
         print(f"Profile Retrieval Failure: {e}")
+        return jsonify({"error": "Internal server error."}), 500
+    finally:
+        if connection:
+            connection.close()
+
+
+@auth_bp.route('/user/profile/<email>/stats', methods=['GET'])
+@jwt_required()
+def get_user_profile_stats(email):
+    current_authenticated_user = get_jwt_identity() or ''
+    email_clean = (email or '').strip()
+    if current_authenticated_user.lower() != email_clean.lower():
+        return jsonify({"error": "Unauthorized cross-profile read blocked"}), 403
+
+    connection = None
+    try:
+        connection = get_db_connection()
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """
+                SELECT id, email, secondary_email, name, roll_no,
+                       COALESCE(iitk_rating, 1000.0) AS iitk_rating,
+                       COALESCE(iitk_rd, 350.0) AS iitk_rd,
+                       COALESCE(iitk_games_played, 0) AS iitk_games_played
+                FROM users
+                WHERE LOWER(email) = LOWER(%s) OR LOWER(secondary_email) = LOWER(%s)
+                """,
+                (email_clean, email_clean),
+            )
+            row = cursor.fetchone()
+            if not row:
+                return jsonify({"error": "Profile records not found."}), 404
+
+            cols = [col[0] for col in cursor.description]
+            user_row = dict(zip(cols, row))
+            stats = compute_player_profile_stats(cursor, user_row)
+            return jsonify(stats), 200
+    except Exception as e:
+        print(f"Profile Stats Failure: {e}")
         return jsonify({"error": "Internal server error."}), 500
     finally:
         if connection:
@@ -711,7 +757,7 @@ def delete_user_account():
 def get_lol_event(cursor):
     cursor.execute(
         """
-        SELECT id, event_date, event_end_date
+        SELECT id, event_date, event_end_date, registration_deadline
         FROM events
         WHERE title ILIKE '%league of legends%'
         ORDER BY
@@ -736,9 +782,13 @@ def register_lol():
             if not event:
                 return jsonify({"error": "League of Legends event is not configured."}), 404
 
-            from datetime import date
+            from datetime import date, datetime, timezone
             if (event[2] or event[1]) < date.today():
                 return jsonify({"error": "Registration is closed. This event has already ended."}), 400
+            if event[3] is not None:
+                dl = event[3] if event[3].tzinfo else event[3].replace(tzinfo=timezone.utc)
+                if dl <= datetime.now(timezone.utc):
+                    return jsonify({"error": "Registration deadline has passed."}), 400
 
             cursor.execute(
                 """
@@ -853,7 +903,7 @@ def register_fcl_status():
 def get_grand_swiss_event(cursor):
     cursor.execute(
         """
-        SELECT id, event_date, event_end_date
+        SELECT id, event_date, event_end_date, registration_deadline
         FROM events
         WHERE title ILIKE '%grand swiss%' OR title ILIKE '%swiss%'
         ORDER BY
@@ -879,9 +929,13 @@ def register_grand_swiss():
             if not event:
                 return jsonify({"error": "IITK Grand Swiss event is not configured."}), 404
 
-            from datetime import date
+            from datetime import date, datetime, timezone
             if (event[2] or event[1]) < date.today():
                 return jsonify({"error": "Registration is closed. This event has already ended."}), 400
+            if event[3] is not None:
+                dl = event[3] if event[3].tzinfo else event[3].replace(tzinfo=timezone.utc)
+                if dl <= datetime.now(timezone.utc):
+                    return jsonify({"error": "Registration deadline has passed."}), 400
 
             cursor.execute(
                 """

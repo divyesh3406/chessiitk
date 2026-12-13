@@ -29,7 +29,11 @@ CREATE TABLE users (
     contact varchar(20) NOT NULL DEFAULT '0000000000',
     avatar text,
     secondary_email varchar(255) NOT NULL,
-    gender varchar(30)
+    gender varchar(30),
+    iitk_rating double precision NOT NULL DEFAULT 1000.0,
+    iitk_rd double precision NOT NULL DEFAULT 350.0,
+    iitk_volatility double precision NOT NULL DEFAULT 0.06,
+    iitk_games_played integer NOT NULL DEFAULT 0
 );
 
 -- 2. Pending OTPs Table
@@ -94,6 +98,8 @@ CREATE TABLE events (
     format varchar(255) DEFAULT NULL,
     register_link varchar(500) DEFAULT NULL,
     event_end_date date DEFAULT NULL,
+    registration_deadline timestamptz DEFAULT NULL,
+    is_rated boolean NOT NULL DEFAULT TRUE,
     created_at timestamp DEFAULT CURRENT_TIMESTAMP
 );
 
@@ -212,6 +218,8 @@ CREATE TABLE IF NOT EXISTS tournament_configs (
     current_round INTEGER NOT NULL DEFAULT 0 CHECK (current_round >= 0),
     initial_color VARCHAR(1) NOT NULL DEFAULT 'W' CHECK (initial_color IN ('W', 'B')),
     status VARCHAR(20) NOT NULL DEFAULT 'setup' CHECK (status IN ('setup', 'ongoing', 'completed')),
+    ratings_applied BOOLEAN NOT NULL DEFAULT FALSE,
+    ratings_applied_at TIMESTAMPTZ DEFAULT NULL,
     created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
@@ -269,5 +277,22 @@ ALTER TABLE tournament_configs ENABLE ROW LEVEL SECURITY;
 ALTER TABLE tournament_players ENABLE ROW LEVEL SECURITY;
 ALTER TABLE tournament_rounds ENABLE ROW LEVEL SECURITY;
 ALTER TABLE tournament_pairings ENABLE ROW LEVEL SECURITY;
+
+CREATE TABLE IF NOT EXISTS tournament_rating_history (
+    id SERIAL PRIMARY KEY,
+    event_id INTEGER NOT NULL REFERENCES events(id) ON DELETE CASCADE,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    rating_before DOUBLE PRECISION NOT NULL,
+    rd_before DOUBLE PRECISION NOT NULL,
+    rating_after DOUBLE PRECISION NOT NULL,
+    rd_after DOUBLE PRECISION NOT NULL,
+    volatility_after DOUBLE PRECISION NOT NULL,
+    games_played INTEGER NOT NULL,
+    score DOUBLE PRECISION NOT NULL,
+    applied_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE (event_id, user_id)
+);
+
+ALTER TABLE tournament_rating_history ENABLE ROW LEVEL SECURITY;
 
 

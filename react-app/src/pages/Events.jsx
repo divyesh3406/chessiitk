@@ -7,6 +7,34 @@ import Footer from '../components/Footer';
 import { API_BASE_URL } from '../config';
 import grandSwissPoster from '../assets/grand_swiss_poster.jpg';
 
+const toLocalDatetimeInput = (isoString) => {
+  if (!isoString) return '';
+  const d = new Date(isoString);
+  if (Number.isNaN(d.getTime())) return '';
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+};
+
+const formatCountdown = (deadlineIso, nowMs) => {
+  if (!deadlineIso) return null;
+  const targetMs = new Date(deadlineIso).getTime();
+  if (Number.isNaN(targetMs)) return null;
+  const diff = targetMs - nowMs;
+  if (diff <= 0) return { expired: true, label: 'Registration Closed' };
+
+  const totalSec = Math.floor(diff / 1000);
+  const days = Math.floor(totalSec / 86400);
+  const hours = Math.floor((totalSec % 86400) / 3600);
+  const mins = Math.floor((totalSec % 3600) / 60);
+  const secs = totalSec % 60;
+  const pad = (n) => String(n).padStart(2, '0');
+
+  const label = days > 0
+    ? `${days}d ${pad(hours)}h ${pad(mins)}m ${pad(secs)}s`
+    : `${pad(hours)}h ${pad(mins)}m ${pad(secs)}s`;
+  return { expired: false, label };
+};
+
 const Events = () => {
   // 1. Pull auth context and token for admin verification and API calls
   const { isLoggedIn, token, logout } = useAuth();
@@ -60,6 +88,11 @@ const Events = () => {
 
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingEventId, setEditingEventId] = useState(null);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  const [deadlineModalEvent, setDeadlineModalEvent] = useState(null);
+  const [deadlineDraft, setDeadlineDraft] = useState('');
+  const [deadlineIndefinite, setDeadlineIndefinite] = useState(true);
+  const [savingDeadline, setSavingDeadline] = useState(false);
   const [formData, setFormData] = useState({
     title: '',
     event_type: 'Tournament',
@@ -70,8 +103,16 @@ const Events = () => {
     event_time: '',
     location: '',
     format: '',
-    register_link: ''
+    is_rated: true,
+    register_link: '',
+    registration_deadline: '',
+    is_indefinite_deadline: true
   });
+
+  useEffect(() => {
+    const timer = setInterval(() => setNowMs(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, []);
 
   // LoL Registration Custom States
   const [isRegisteredForLol, setIsRegisteredForLol] = useState(false);
@@ -123,7 +164,7 @@ const Events = () => {
   }, [isLoggedIn, token, logout]);
 
   useEffect(() => {
-    if (isGrandSwissModalOpen || isLolModalOpen || isFclModalOpen || isModalOpen) {
+    if (isGrandSwissModalOpen || isLolModalOpen || isFclModalOpen || isModalOpen || deadlineModalEvent) {
       document.body.style.overflow = 'hidden';
     } else {
       document.body.style.overflow = '';
@@ -131,7 +172,7 @@ const Events = () => {
     return () => {
       document.body.style.overflow = '';
     };
-  }, [isGrandSwissModalOpen, isLolModalOpen, isFclModalOpen, isModalOpen]);
+  }, [isGrandSwissModalOpen, isLolModalOpen, isFclModalOpen, isModalOpen, deadlineModalEvent]);
 
   // Check LoL registration status
   useEffect(() => {
@@ -526,9 +567,11 @@ const Events = () => {
        time: dbEvent.event_time,
        location: dbEvent.location,
        format: dbEvent.format,
+       is_rated: dbEvent.is_rated !== false,
        shortDesc: dbEvent.short_description,
        fullDesc: dbEvent.event_briefing,
        register_link: dbEvent.register_link,
+       registration_deadline: dbEvent.registration_deadline || null,
        imageUrl: dbEvent.image_url,
        has_standings: Boolean(dbEvent.has_standings),
        has_pairings: Boolean(dbEvent.has_pairings),
@@ -608,10 +651,60 @@ const Events = () => {
       event_time: event.time || '',
       location: event.location || '',
       format: event.format || '',
-      register_link: event.register_link || ''
+      is_rated: event.is_rated !== false,
+      register_link: event.register_link || '',
+      registration_deadline: toLocalDatetimeInput(event.registration_deadline),
+      is_indefinite_deadline: !event.registration_deadline
     });
     
     setIsModalOpen(true);
+  };
+
+  const openDeadlineModal = (event) => {
+    setDeadlineModalEvent(event);
+    setDeadlineIndefinite(!event.registration_deadline);
+    setDeadlineDraft(toLocalDatetimeInput(event.registration_deadline));
+  };
+
+  const handleSaveQuickDeadline = async (e) => {
+    e.preventDefault();
+    if (!deadlineModalEvent) return;
+    if (!deadlineIndefinite && !deadlineDraft) {
+      alert('Please choose a registration deadline date and time, or select Indefinite.');
+      return;
+    }
+
+    const realId = String(deadlineModalEvent.id).replace('db-', '');
+    const payloadDeadline = deadlineIndefinite ? null : new Date(deadlineDraft).toISOString();
+    setSavingDeadline(true);
+    try {
+      const response = await fetch(`${API_BASE_URL}/api/events/${realId}/deadline`, {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${token}`
+        },
+        body: JSON.stringify({ registration_deadline: payloadDeadline })
+      });
+      if (response.status === 401) {
+        logout();
+        alert("Your session has expired. Please sign in again.");
+        navigate('/login?redirect=/events');
+        return;
+      }
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        alert(data.error || data.msg || 'Failed to update registration deadline.');
+        return;
+      }
+      setDeadlineModalEvent(null);
+      await fetchEvents();
+    } catch (err) {
+      console.error('Deadline update failed:', err);
+      alert('Network error: Could not update registration deadline.');
+    } finally {
+      setSavingDeadline(false);
+    }
   };
 
   // Triggered when the "Delete" button is clicked
@@ -637,6 +730,11 @@ const Events = () => {
           const errData = await response.json().catch(() => ({}));
           alert(`Failed to delete event: ${errData.error || errData.msg || `Server error (${response.status})`}`);
           return;
+        }
+        const delData = await response.json().catch(() => ({}));
+        if (delData.recalculated_ratings) {
+          globalCache.profile = null;
+          alert("Event deleted and affected IITK club ratings were recalculated.");
         }
       } catch (error) {
         console.error("Failed to delete from database:", error);
@@ -666,6 +764,11 @@ const Events = () => {
       const link = (sanitizedFormData.register_link || '').trim();
       const isValidUrl = link && /^https?:\/\/.+/.test(link);
       sanitizedFormData.register_link = isValidUrl ? link : null;
+      sanitizedFormData.registration_deadline =
+        sanitizedFormData.is_indefinite_deadline || !sanitizedFormData.registration_deadline
+          ? null
+          : new Date(sanitizedFormData.registration_deadline).toISOString();
+      delete sanitizedFormData.is_indefinite_deadline;
 
       const response = await fetch(`${API_BASE_URL}${endpoint}`, {
         method: method,
@@ -699,7 +802,10 @@ const Events = () => {
           event_time: '',
           location: '',
           format: '',
-          register_link: ''
+          is_rated: true,
+          register_link: '',
+          registration_deadline: '',
+          is_indefinite_deadline: true
         });
 
         // Re-fetch events
@@ -810,8 +916,13 @@ const Events = () => {
           onClick={() => toggleExpand(event.id)}
         >
           <div className="flex-1">
-            <div className="flex items-center gap-3 text-xs font-bold tracking-widest text-on-surface-variant/70 mb-3 uppercase">
+            <div className="flex flex-wrap items-center gap-3 text-xs font-bold tracking-widest text-on-surface-variant/70 mb-3 uppercase">
               <span className="text-primary">{event.tag}</span>
+              {event.tag === 'Tournament' && event.is_rated === false && (
+                <span className="px-2 py-0.5 rounded-full bg-surface-container-high border border-outline-variant/25 text-on-surface-variant text-[10px] tracking-wider">
+                  Unrated
+                </span>
+              )}
               <span>•</span>
               <span>
                 {eventEndDate ? (
@@ -937,6 +1048,18 @@ const Events = () => {
                     const numericEventId = Number(String(event.id).replace('db-', ''));
                     const isRegisteredGeneric = myRegisteredEventIds.includes(numericEventId);
 
+                    const countdown = formatCountdown(event.registration_deadline, nowMs);
+                    const isDeadlineClosed = Boolean(countdown && countdown.expired);
+
+                    const closedButton = (
+                      <button
+                        disabled
+                        className="block w-full text-center bg-surface-container-high text-on-surface-variant/40 py-3 rounded-xl font-bold cursor-not-allowed border border-outline-variant/10 text-xs font-label uppercase tracking-widest"
+                      >
+                        REGISTRATION CLOSED
+                      </button>
+                    );
+
                     let registrationAction = null;
 
                     if (isLolEvent) {
@@ -947,7 +1070,7 @@ const Events = () => {
                         >
                           REGISTERED ✓
                         </button>
-                      ) : (
+                      ) : isDeadlineClosed ? closedButton : (
                         <button 
                           onClick={handleRegisterLolClick}
                           disabled={isFetchingLolProfile}
@@ -964,7 +1087,7 @@ const Events = () => {
                         >
                           REGISTERED ✓
                         </button>
-                      ) : (
+                      ) : isDeadlineClosed ? closedButton : (
                         <button 
                           onClick={handleRegisterFclClick}
                           disabled={isFetchingFclProfile}
@@ -981,9 +1104,9 @@ const Events = () => {
                         >
                           REGISTERED ✓
                         </button>
-                      ) : null;
+                      ) : isDeadlineClosed ? closedButton : null;
                     } else if (event.register_link) {
-                      registrationAction = (
+                      registrationAction = isDeadlineClosed ? closedButton : (
                         <a 
                           href={event.register_link} 
                           target="_blank" 
@@ -1001,7 +1124,7 @@ const Events = () => {
                         >
                           REGISTERED ✓
                         </button>
-                      ) : (
+                      ) : isDeadlineClosed ? closedButton : (
                         <Link
                           to={isLoggedIn ? `/events/register/${event.id}` : '/login'}
                           className="block w-full text-center bg-primary text-[#3c2f00] py-3 rounded-xl font-bold hover:bg-[#d4af37] transition-colors text-xs font-label uppercase tracking-widest shadow-md shadow-primary/10"
@@ -1011,8 +1134,32 @@ const Events = () => {
                       );
                     }
 
+                    const showCountdownBox = Boolean(countdown) || Boolean(registrationAction);
+
                     return (
                       <div className="space-y-3">
+                        {showCountdownBox && (
+                          <div
+                            className={`p-4 rounded-xl border text-center ${
+                              isDeadlineClosed
+                                ? 'bg-red-950/20 border-red-900/35 text-red-300'
+                                : countdown
+                                  ? 'bg-primary/10 border-primary/30 text-primary'
+                                  : 'bg-surface-container-lowest border-outline-variant/15 text-on-surface-variant'
+                            }`}
+                          >
+                            <div className="text-[10px] font-mono uppercase tracking-widest opacity-80 mb-1">
+                              {isDeadlineClosed
+                                ? 'Registration Status'
+                                : countdown
+                                  ? 'Registration Closes In'
+                                  : 'Registration Deadline'}
+                            </div>
+                            <div className="font-mono font-bold text-sm tracking-wider">
+                              {countdown ? countdown.label : 'Open • Indefinite'}
+                            </div>
+                          </div>
+                        )}
                         {registrationAction}
                         <Link
                           to={`/events/pairings/${event.id}`}
@@ -1040,6 +1187,14 @@ const Events = () => {
                 >
                   Edit Event
                 </button>
+                {!isPastEvent && String(event.id).startsWith('db-') && (
+                  <button
+                    onClick={() => openDeadlineModal(event)}
+                    className="bg-surface-container-high text-on-surface border border-outline-variant/30 px-5 py-2 rounded-lg font-bold text-xs uppercase font-label tracking-wider hover:border-primary/50 hover:text-primary transition-colors"
+                  >
+                    Registration Deadline
+                  </button>
+                )}
                 <button 
                   onClick={() => handleDelete(event.id)}
                   className="bg-red-900/30 text-red-400 border border-red-900/50 px-5 py-2 rounded-lg font-bold text-xs uppercase font-label tracking-wider hover:bg-red-900/60 hover:text-red-200 transition-colors"
@@ -1084,7 +1239,10 @@ const Events = () => {
                   event_time: '',
                   location: '',
                   format: '',
-                  register_link: ''
+                  is_rated: true,
+                  register_link: '',
+                  registration_deadline: '',
+                  is_indefinite_deadline: true
                 });
                 setIsModalOpen(true);
               }}
@@ -1501,12 +1659,120 @@ const Events = () => {
 
               <input name="register_link" value={formData.register_link} placeholder="Registration URL (Optional)" onChange={handleChange} className="p-3 bg-[#111111] rounded-md border border-gray-800 focus:border-yellow-400 focus:outline-none w-full" />
 
+              {formData.event_type === 'Tournament' && (
+                <label className="p-4 bg-[#111111] rounded-md border border-gray-800 flex items-center justify-between gap-4 cursor-pointer">
+                  <div>
+                    <div className="text-[11px] font-bold text-gray-300 uppercase tracking-wider">
+                      Unrated Tournament
+                    </div>
+                    <div className="text-xs text-gray-400 mt-0.5">
+                      If checked, this tournament will not affect IITK club rating points.
+                    </div>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={!formData.is_rated}
+                    onChange={(e) => setFormData({ ...formData, is_rated: !e.target.checked })}
+                    className="w-4 h-4 accent-yellow-400 shrink-0"
+                  />
+                </label>
+              )}
+
+              <div className="p-4 bg-[#111111] rounded-md border border-gray-800 flex flex-col gap-3">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <label className="text-[11px] font-bold text-gray-400 uppercase tracking-wider">
+                    Registration Deadline (Countdown)
+                  </label>
+                  <label className="inline-flex items-center gap-2 text-xs text-yellow-400 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(formData.is_indefinite_deadline)}
+                      onChange={(e) =>
+                        setFormData({
+                          ...formData,
+                          is_indefinite_deadline: e.target.checked,
+                          registration_deadline: e.target.checked ? '' : formData.registration_deadline
+                        })
+                      }
+                    />
+                    <span>Indefinite (Not finalised yet)</span>
+                  </label>
+                </div>
+                {!formData.is_indefinite_deadline && (
+                  <input
+                    type="datetime-local"
+                    name="registration_deadline"
+                    value={formData.registration_deadline}
+                    onChange={handleChange}
+                    required
+                    className="p-3 bg-[#1a1a1a] rounded-md border border-gray-700 focus:border-yellow-400 focus:outline-none w-full [color-scheme:dark]"
+                  />
+                )}
+              </div>
+
               <textarea name="short_description" value={formData.short_description} placeholder="Short Description (for the card header)" rows="2" onChange={handleChange} className="p-3 bg-[#111111] rounded-md border border-gray-800 focus:border-yellow-400 focus:outline-none"></textarea>
               <textarea name="event_briefing" value={formData.event_briefing} placeholder="Full Event Briefing" rows="5" onChange={handleChange} className="p-3 bg-[#111111] rounded-md border border-gray-800 focus:border-yellow-400 focus:outline-none"></textarea>
 
               <div className="flex justify-end gap-4 mt-2">
                 <button type="button" onClick={() => setIsModalOpen(false)} className="px-5 py-2.5 bg-gray-800 rounded-md hover:bg-gray-700 transition-colors font-medium">Cancel</button>
                 <button type="submit" className="px-5 py-2.5 bg-yellow-400 text-black font-bold rounded-md hover:bg-yellow-500 transition-colors">Save Event</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Quick Registration Deadline Modal */}
+      {deadlineModalEvent && (
+        <div className="fixed inset-0 bg-black bg-opacity-80 flex justify-center items-center z-50 p-4">
+          <div className="bg-[#1a1a1a] p-8 rounded-xl max-w-md w-full border border-gray-700">
+            <h2 className="text-xl text-yellow-400 mb-1 font-serif font-bold">
+              Registration Deadline
+            </h2>
+            <p className="text-xs text-gray-400 mb-6">
+              {deadlineModalEvent.title} — extend the deadline or switch to indefinite to reopen registration.
+            </p>
+            <form onSubmit={handleSaveQuickDeadline} className="flex flex-col gap-5 text-gray-200">
+              <label className="inline-flex items-center gap-2.5 text-sm text-yellow-400 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={deadlineIndefinite}
+                  onChange={(e) => setDeadlineIndefinite(e.target.checked)}
+                />
+                <span>Indefinite deadline (not finalised yet)</span>
+              </label>
+
+              {!deadlineIndefinite && (
+                <div className="flex flex-col gap-1.5">
+                  <label className="text-[11px] font-bold text-gray-400 uppercase tracking-wider">
+                    Closes At (Local Time)
+                  </label>
+                  <input
+                    type="datetime-local"
+                    value={deadlineDraft}
+                    onChange={(e) => setDeadlineDraft(e.target.value)}
+                    required
+                    className="p-3 bg-[#111111] rounded-md border border-gray-800 focus:border-yellow-400 focus:outline-none w-full [color-scheme:dark]"
+                  />
+                </div>
+              )}
+
+              <div className="flex justify-end gap-3 mt-2">
+                <button
+                  type="button"
+                  onClick={() => setDeadlineModalEvent(null)}
+                  disabled={savingDeadline}
+                  className="px-4 py-2 bg-gray-800 rounded-md hover:bg-gray-700 transition-colors text-sm"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingDeadline}
+                  className="px-5 py-2 bg-yellow-400 text-black font-bold rounded-md hover:bg-yellow-500 transition-colors text-sm"
+                >
+                  {savingDeadline ? 'Saving...' : 'Save Deadline'}
+                </button>
               </div>
             </form>
           </div>

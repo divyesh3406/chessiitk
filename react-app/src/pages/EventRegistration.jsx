@@ -4,14 +4,39 @@ import confetti from 'canvas-confetti';
 import { OFFICIAL_EVENTS } from '../constants/events';
 import { API_BASE_URL } from '../config';
 
+const formatRegCountdown = (deadlineIso, nowMs) => {
+  if (!deadlineIso) return null;
+  const targetMs = new Date(deadlineIso).getTime();
+  if (Number.isNaN(targetMs)) return null;
+  const diff = targetMs - nowMs;
+  if (diff <= 0) return { expired: true, label: 'Registration Closed' };
+
+  const totalSec = Math.floor(diff / 1000);
+  const days = Math.floor(totalSec / 86400);
+  const hours = Math.floor((totalSec % 86400) / 3600);
+  const mins = Math.floor((totalSec % 3600) / 60);
+  const secs = totalSec % 60;
+  const pad = (n) => String(n).padStart(2, '0');
+  const label = days > 0
+    ? `${days}d ${pad(hours)}h ${pad(mins)}m ${pad(secs)}s`
+    : `${pad(hours)}h ${pad(mins)}m ${pad(secs)}s`;
+  return { expired: false, label };
+};
+
 const EventRegistration = () => {
   const { id } = useParams();
   const [event, setEvent] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [nowMs, setNowMs] = useState(() => Date.now());
   const [formData, setFormData] = useState({ name: '', rollNo: '', phone: '', email: '', chesscom: '', remarks: '' });
   const [isSubmitted, setIsSubmitted] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState('');
+
+  useEffect(() => {
+    const timer = setInterval(() => setNowMs(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, []);
 
   useEffect(() => {
     let found = OFFICIAL_EVENTS.find(e => String(e.id) === String(id));
@@ -39,7 +64,8 @@ const EventRegistration = () => {
               location: dbFound.location,
               format: dbFound.format,
               shortDesc: dbFound.short_description,
-              fullDesc: dbFound.event_briefing
+              fullDesc: dbFound.event_briefing,
+              registration_deadline: dbFound.registration_deadline || null
             });
           }
         }
@@ -136,6 +162,9 @@ const EventRegistration = () => {
     );
   }
 
+  const countdown = formatRegCountdown(event.registration_deadline, nowMs);
+  const isDeadlineClosed = Boolean(countdown && countdown.expired);
+
   return (
     <div className="px-6 md:px-12 py-12 max-w-4xl mx-auto min-h-screen flex flex-col">
       <Link to="/events" className="group inline-flex items-center gap-2 text-on-surface-variant hover:text-primary transition-colors text-[10px] font-label uppercase tracking-widest mb-10 w-fit">
@@ -156,6 +185,15 @@ const EventRegistration = () => {
               <span>•</span>
               <span className="text-primary truncate">{event.format}</span>
             </>
+          )}
+        </div>
+        <div className="mt-4 inline-flex items-center gap-2 px-3.5 py-2 rounded-xl border text-xs font-mono font-bold tracking-wider bg-surface-container-low border-outline-variant/20">
+          {isDeadlineClosed ? (
+            <span className="text-red-400">Registration Closed</span>
+          ) : countdown ? (
+            <span className="text-primary">Registration Closes In: {countdown.label}</span>
+          ) : (
+            <span className="text-on-surface-variant">Registration Open • Indefinite Deadline</span>
           )}
         </div>
       </div>
@@ -263,10 +301,16 @@ const EventRegistration = () => {
               <div className="pt-2">
                 <button
                   type="submit"
-                  disabled={isSubmitting}
-                  className={`w-full bg-gradient-to-r from-[#f2ca50] to-[#d4af37] text-[#3c2f00] font-bold py-4 rounded-lg text-xs uppercase tracking-widest outline-none transition-all ${isSubmitting ? 'opacity-80 scale-[0.98]' : 'hover:scale-[1.02] shadow-[0_10px_20px_rgba(212,175,55,0.15)]'}`}
+                  disabled={isSubmitting || isDeadlineClosed}
+                  className={`w-full bg-gradient-to-r from-[#f2ca50] to-[#d4af37] text-[#3c2f00] font-bold py-4 rounded-lg text-xs uppercase tracking-widest outline-none transition-all ${
+                    isDeadlineClosed
+                      ? 'opacity-40 cursor-not-allowed'
+                      : isSubmitting
+                        ? 'opacity-80 scale-[0.98]'
+                        : 'hover:scale-[1.02] shadow-[0_10px_20px_rgba(212,175,55,0.15)]'
+                  }`}
                 >
-                  {isSubmitting ? 'Transmitting Data...' : 'Confirm Registration'}
+                  {isDeadlineClosed ? 'Registration Closed' : isSubmitting ? 'Transmitting Data...' : 'Confirm Registration'}
                 </button>
               </div>
             </div>

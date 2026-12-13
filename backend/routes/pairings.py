@@ -12,6 +12,7 @@ from fide_pairing import (
     normalize_title,
     seed_players,
 )
+from rating_recalc import apply_glicko2_ratings_for_event
 
 pairings_bp = Blueprint("pairings", __name__)
 
@@ -45,7 +46,8 @@ def log_admin_action(email, action, details):
 def _fetch_event(cur, event_id):
     cur.execute(
         """
-        SELECT id, title, event_type, short_description, event_date, event_end_date, event_time, location, format
+        SELECT id, title, event_type, short_description, event_date, event_end_date, event_time, location, format,
+               COALESCE(is_rated, TRUE) AS is_rated
         FROM events WHERE id = %s
         """,
         (event_id,),
@@ -73,7 +75,8 @@ def _ensure_config(cur, event_id):
     )
     cur.execute(
         """
-        SELECT id, event_id, system_type, total_rounds, current_round, initial_color, status
+        SELECT id, event_id, system_type, total_rounds, current_round, initial_color, status,
+               COALESCE(ratings_applied, FALSE) AS ratings_applied
         FROM tournament_configs WHERE event_id = %s
         """,
         (event_id,),
@@ -86,10 +89,13 @@ def _ensure_config(cur, event_id):
 def _fetch_players(cur, event_id):
     cur.execute(
         """
-        SELECT id, event_id, user_id, name, roll_no, chess_username, rating, fide_id, title, seed_no, is_active
-        FROM tournament_players
-        WHERE event_id = %s
-        ORDER BY CASE WHEN seed_no > 0 THEN 0 ELSE 1 END, seed_no ASC, rating DESC, name ASC, id ASC
+        SELECT tp.id, tp.event_id, tp.user_id, tp.name, tp.roll_no, tp.chess_username,
+               tp.rating, tp.fide_id, tp.title, tp.seed_no, tp.is_active,
+               COALESCE(u.iitk_rd, 350.0) AS iitk_rd
+        FROM tournament_players tp
+        LEFT JOIN users u ON u.id = tp.user_id
+        WHERE tp.event_id = %s
+        ORDER BY CASE WHEN tp.seed_no > 0 THEN 0 ELSE 1 END, tp.seed_no ASC, tp.rating DESC, tp.name ASC, tp.id ASC
         """,
         (event_id,),
     )
@@ -155,7 +161,9 @@ def _collect_event_registrations(cur, event_id, event_title):
 
     cur.execute(
         """
-        SELECT er.user_id, er.name, er.roll_no, er.email, COALESCE(u.chess_username, '') AS chess_username
+        SELECT er.user_id, er.name, er.roll_no, er.email,
+               COALESCE(u.chess_username, '') AS chess_username,
+               ROUND(COALESCE(u.iitk_rating, 1000.0))::int AS iitk_rating
         FROM event_registrations er
         LEFT JOIN users u ON u.id = er.user_id
         WHERE er.event_id = %s
@@ -163,7 +171,7 @@ def _collect_event_registrations(cur, event_id, event_title):
         """,
         (event_id,),
     )
-    for user_id, name, roll_no, email, chess_username in cur.fetchall():
+    for user_id, name, roll_no, email, chess_username, iitk_rating in cur.fetchall():
         email_key = (email or "").strip().lower()
         if email_key:
             seen_emails.add(email_key)
@@ -173,6 +181,7 @@ def _collect_event_registrations(cur, event_id, event_title):
             "roll_no": (roll_no or "").strip(),
             "email": (email or "").strip(),
             "chess_username": (chess_username or "").strip(),
+            "rating": int(iitk_rating or 1000),
         })
 
     # Include legacy event-specific tables when linked to this event
@@ -193,7 +202,8 @@ def _collect_event_registrations(cur, event_id, event_title):
         try:
             cur.execute(
                 f"""
-                SELECT u.id AS user_id, t.name, t.roll_no, t.email, t.chess_username
+                SELECT u.id AS user_id, t.name, t.roll_no, t.email, t.chess_username,
+                       ROUND(COALESCE(u.iitk_rating, 1000.0))::int AS iitk_rating
                 FROM "{tbl}" t
                 LEFT JOIN users u ON LOWER(u.email) = LOWER(t.email)
                 WHERE t.event_id = %s
@@ -201,7 +211,7 @@ def _collect_event_registrations(cur, event_id, event_title):
                 """,
                 (event_id,),
             )
-            for user_id, name, roll_no, email, chess_username in cur.fetchall():
+            for user_id, name, roll_no, email, chess_username, iitk_rating in cur.fetchall():
                 email_key = (email or "").strip().lower()
                 if email_key and email_key in seen_emails:
                     continue
@@ -213,6 +223,7 @@ def _collect_event_registrations(cur, event_id, event_title):
                     "roll_no": (roll_no or "").strip(),
                     "email": (email or "").strip(),
                     "chess_username": (chess_username or "").strip(),
+                    "rating": int(iitk_rating or 1000),
                 })
         except Exception:
             # Table might not exist in minimal setups
@@ -253,10 +264,10 @@ def _sync_players_from_registrations(cur, event_id, event_title):
         else:
             cur.execute(
                 """
-                INSERT INTO tournament_players (event_id, user_id, name, roll_no, email, chess_username)
-                VALUES (%s, %s, %s, %s, %s, %s)
+                INSERT INTO tournament_players (event_id, user_id, name, roll_no, email, chess_username, rating)
+                VALUES (%s, %s, %s, %s, %s, %s, %s)
                 """,
-                (event_id, uid, reg["name"], reg["roll_no"], reg["email"], reg["chess_username"]),
+                (event_id, uid, reg["name"], reg["roll_no"], reg["email"], reg["chess_username"], reg.get("rating", 1000)),
             )
             added_count += 1
 
@@ -316,12 +327,18 @@ def sync_single_registrant_to_pairings(cur, event_id, user_id, name, roll_no, em
             (clean_name, clean_roll, clean_chess, existing_id),
         )
     else:
+        initial_rating = 1000
+        if user_id is not None:
+            cur.execute("SELECT ROUND(COALESCE(iitk_rating, 1000.0))::int FROM users WHERE id = %s", (user_id,))
+            u_rtg = cur.fetchone()
+            if u_rtg:
+                initial_rating = int(u_rtg[0])
         cur.execute(
             """
-            INSERT INTO tournament_players (event_id, user_id, name, roll_no, email, chess_username)
-            VALUES (%s, %s, %s, %s, %s, %s)
+            INSERT INTO tournament_players (event_id, user_id, name, roll_no, email, chess_username, rating)
+            VALUES (%s, %s, %s, %s, %s, %s, %s)
             """,
-            (event_id, user_id, clean_name, clean_roll, clean_email, clean_chess),
+            (event_id, user_id, clean_name, clean_roll, clean_email, clean_chess, initial_rating),
         )
 
     cur.execute("SELECT COUNT(*) FROM tournament_rounds WHERE event_id = %s", (event_id,))
@@ -351,7 +368,8 @@ def get_event_pairings(event_id):
 
             cur.execute(
                 """
-                SELECT id, event_id, system_type, total_rounds, current_round, initial_color, status
+                SELECT id, event_id, system_type, total_rounds, current_round, initial_color, status,
+                       COALESCE(ratings_applied, FALSE) AS ratings_applied
                 FROM tournament_configs WHERE event_id = %s
                 """,
                 (event_id,),
@@ -368,6 +386,7 @@ def get_event_pairings(event_id):
                     "current_round": 0,
                     "initial_color": "W",
                     "status": "setup",
+                    "ratings_applied": False,
                 }
 
             rounds_meta, raw_pairings = _fetch_rounds_and_pairings(cur, event_id)
@@ -1069,6 +1088,105 @@ def publish_standings(event_id):
     except Exception as exc:
         print(f"Publish Standings Error: {exc}")
         return jsonify({"error": "Internal server error."}), 500
+    finally:
+        if conn:
+            conn.close()
+
+
+# --- ADMIN: APPLY GLICKO-2 RATINGS FOR COMPLETED TOURNAMENT ---
+@pairings_bp.route("/api/admin/events/<int:event_id>/pairings/apply-ratings", methods=["POST"])
+@jwt_required()
+def apply_tournament_ratings(event_id):
+    if not verify_admin_privileges():
+        return jsonify({"error": "Admin access required."}), 403
+
+    admin_email = get_jwt_identity()
+    conn = None
+    try:
+        conn = get_db_connection()
+        with conn.cursor() as cur:
+            event = _fetch_event(cur, event_id)
+            if not event:
+                return jsonify({"error": "Event not found."}), 404
+
+            if not event.get("is_rated", True):
+                return jsonify({"error": "This tournament is marked as unrated and does not affect IITK ratings."}), 400
+
+            cfg = _ensure_config(cur, event_id)
+            if cfg.get("ratings_applied"):
+                return jsonify({"error": "Glicko-2 ratings have already been applied for this tournament."}), 409
+
+            _, raw_pairings = _fetch_rounds_and_pairings(cur, event_id)
+            if not raw_pairings:
+                return jsonify({"error": "No rounds have been paired for this tournament yet."}), 400
+
+            pending = [p for p in raw_pairings if p["result"] == "*"]
+            if pending:
+                return jsonify({"error": f"Finish all {len(pending)} pending game(s) before applying ratings."}), 400
+
+            players = _fetch_players(cur, event_id)
+            played_games = [
+                (p["white_player_id"], p["black_player_id"], p["result"])
+                for p in raw_pairings
+                if not p.get("is_bye") and p.get("black_player_id") is not None and p["result"] in ("1-0", "0-1", "1/2-1/2")
+            ]
+            if not played_games:
+                return jsonify({"error": "No played games found to rate."}), 400
+
+            rated_members = apply_glicko2_ratings_for_event(
+                cur,
+                event_id,
+                players=players,
+                raw_pairings=raw_pairings,
+            )
+
+            cur.execute(
+                "UPDATE tournament_configs SET ratings_applied = TRUE, ratings_applied_at = NOW(), updated_at = NOW() WHERE event_id = %s",
+                (event_id,),
+            )
+            conn.commit()
+            log_admin_action(
+                admin_email,
+                "APPLY_GLICKO2_RATINGS",
+                f"Applied IITK Glicko-2 ratings for {event['title']} (ID {event_id}): {rated_members} member(s) updated.",
+            )
+            return jsonify({
+                "message": f"Glicko-2 ratings updated for {rated_members} club member(s)!",
+                "rated_members": rated_members,
+            }), 200
+    except Exception as exc:
+        if conn:
+            conn.rollback()
+        print(f"Apply Ratings Error: {exc}")
+        return jsonify({"error": "Internal server error."}), 500
+    finally:
+        if conn:
+            conn.close()
+
+
+# --- PUBLIC: CLUB GLICKO-2 RATINGS LEADERBOARD ---
+@pairings_bp.route("/api/ratings", methods=["GET"])
+def get_club_ratings():
+    conn = None
+    try:
+        conn = get_db_connection()
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT id, name, roll_no, chess_username,
+                       COALESCE(iitk_rating, 1000.0) AS iitk_rating,
+                       COALESCE(iitk_rd, 350.0) AS iitk_rd,
+                       COALESCE(iitk_games_played, 0) AS iitk_games_played
+                FROM users
+                ORDER BY COALESCE(iitk_rating, 1000.0) DESC, COALESCE(iitk_games_played, 0) DESC, name ASC
+                """
+            )
+            cols = [col[0] for col in cur.description]
+            rows = [dict(zip(cols, r)) for r in cur.fetchall()]
+            return jsonify(rows), 200
+    except Exception as exc:
+        print(f"Get Club Ratings Error: {exc}")
+        return jsonify({"error": "Failed to load club ratings."}), 500
     finally:
         if conn:
             conn.close()

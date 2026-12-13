@@ -1030,6 +1030,7 @@ const AdminPortal = () => {
                             )}
                           </div>
                         </th>
+                        <th className="px-6 py-4">IITK Rating</th>
                         <th className="px-6 py-4">Chess.com Username</th>
                         <th className="px-6 py-4">Contact</th>
                         <th className="px-6 py-4">Gender</th>
@@ -1059,6 +1060,9 @@ const AdminPortal = () => {
                             <div className="text-zinc-500 text-[11px] font-mono">{u.email}</div>
                           </td>
                           <td className="px-6 py-4 font-mono">{u.roll_no || 'TBD'}</td>
+                          <td className="px-6 py-4 font-mono text-primary font-bold">
+                            {Math.round(u.iitk_rating ?? 1000)}{(u.iitk_rd ?? 350) > 110 ? '?' : ''}
+                          </td>
                           <td className="px-6 py-4 text-primary">{u.chess_username || 'None'}</td>
                           <td className="px-6 py-4 font-mono text-zinc-400">{u.contact || 'None'}</td>
                           <td className="px-6 py-4">{u.gender || 'Male'}</td>

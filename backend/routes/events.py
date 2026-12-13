@@ -1,10 +1,51 @@
+from datetime import date, datetime, timezone
 from flask import Blueprint, request, jsonify
 from flask_jwt_extended import get_jwt, get_jwt_identity, jwt_required
 from config.db import get_db_connection
+from rating_recalc import recalculate_all_club_ratings
 from routes.pairings import sync_single_registrant_to_pairings
 from urllib.parse import urlparse
 
 events_bp = Blueprint('events', __name__)
+
+
+def parse_registration_deadline(value):
+    if value is None or (isinstance(value, str) and not value.strip()):
+        return None, None
+    if not isinstance(value, str):
+        return None, "Invalid registration deadline format."
+    try:
+        raw = value.strip()
+        if raw.endswith('Z'):
+            raw = raw[:-1] + '+00:00'
+        parsed = datetime.fromisoformat(raw)
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=timezone.utc)
+        return parsed, None
+    except ValueError:
+        return None, "Registration deadline must be a valid ISO timestamp."
+
+
+def parse_is_rated(value, default=True):
+    if value is None:
+        return default
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, str):
+        lowered = value.strip().lower()
+        if lowered in ('false', '0', 'no', 'off', 'unrated'):
+            return False
+        if lowered in ('true', '1', 'yes', 'on', 'rated'):
+            return True
+    return bool(value)
+
+
+def is_deadline_passed(deadline_val):
+    if deadline_val is None:
+        return False
+    if deadline_val.tzinfo is None:
+        deadline_val = deadline_val.replace(tzinfo=timezone.utc)
+    return deadline_val <= datetime.now(timezone.utc)
 
 
 def secretary_required():
@@ -43,12 +84,16 @@ def create_event():
     format_type = data.get('format')
     register_link = data.get('register_link')
     event_end_date = data.get('event_end_date') or None
+    is_rated = parse_is_rated(data.get('is_rated'), default=True)
+    registration_deadline, deadline_error = parse_registration_deadline(data.get('registration_deadline'))
 
     # Basic validation
     if not title or not event_type or not event_date or not event_time:
         return jsonify({"error": "Missing required fields (title, event_type, event_date, event_time)."}), 400
     if not is_safe_registration_link(register_link):
         return jsonify({"error": "Registration link must be a valid HTTP(S) URL."}), 400
+    if deadline_error:
+        return jsonify({"error": deadline_error}), 400
 
     conn = None
     try:
@@ -58,12 +103,12 @@ def create_event():
         query = """
             INSERT INTO events (
                 title, event_type, short_description, event_briefing, 
-                event_date, event_time, location, format, register_link, event_end_date
-            ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                event_date, event_time, location, format, register_link, event_end_date, is_rated, registration_deadline
+            ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
         """
         cur.execute(query, (
             title, event_type, short_description, event_briefing, 
-            event_date, event_time, location, format_type, register_link, event_end_date
+            event_date, event_time, location, format_type, register_link, event_end_date, is_rated, registration_deadline
         ))
         
         conn.commit()
@@ -155,7 +200,7 @@ def register_for_event(event_id):
         conn = get_db_connection()
         with conn.cursor() as cur:
             cur.execute(
-                "SELECT id, event_date, event_end_date, title FROM events WHERE id = %s FOR UPDATE",
+                "SELECT id, event_date, event_end_date, title, registration_deadline FROM events WHERE id = %s FOR UPDATE",
                 (event_id,),
             )
             event = cur.fetchone()
@@ -169,10 +214,12 @@ def register_for_event(event_id):
             if 'candidate' in event_title:
                 return jsonify({"error": "Registration is not available for the Candidates event."}), 400
 
-            from datetime import date
             closing_date = event[2] or event[1]
             if closing_date and closing_date < date.today():
                 return jsonify({"error": "Registration is closed because this event has ended."}), 400
+
+            if is_deadline_passed(event[4]):
+                return jsonify({"error": "Registration deadline has passed."}), 400
 
             cur.execute(
                 """
@@ -248,24 +295,43 @@ def modify_event(event_id):
         cur = conn.cursor()
 
         if request.method == 'DELETE':
+            cur.execute(
+                "SELECT DISTINCT user_id FROM tournament_rating_history WHERE event_id = %s",
+                (event_id,),
+            )
+            deleted_rated_users = [row[0] for row in cur.fetchall() if row and row[0] is not None]
+
             cur.execute("DELETE FROM events WHERE id = %s", (event_id,))
             if cur.rowcount == 0:
                 cur.close()
                 return jsonify({"error": "Event not found."}), 404
+
+            recalc_summary = {"reset_users": 0, "replayed_events": 0}
+            if deleted_rated_users:
+                recalc_summary = recalculate_all_club_ratings(cur, deleted_rated_users)
+
             conn.commit()
             cur.close()
-            return jsonify({"message": "Event deleted successfully!"}), 200
+            return jsonify({
+                "message": "Event deleted successfully!",
+                "recalculated_ratings": bool(deleted_rated_users),
+                "recalculation": recalc_summary,
+            }), 200
 
         if request.method == 'PUT':
             data = request.get_json(silent=True) or {}
             if not is_safe_registration_link(data.get('register_link')):
                 return jsonify({"error": "Registration link must be a valid HTTP(S) URL."}), 400
+            registration_deadline, deadline_error = parse_registration_deadline(data.get('registration_deadline'))
+            if deadline_error:
+                return jsonify({"error": deadline_error}), 400
+            is_rated = parse_is_rated(data.get('is_rated'), default=True)
             
             query = """
                 UPDATE events 
                 SET title=%s, event_type=%s, short_description=%s, event_briefing=%s, 
                     event_date=%s, event_time=%s, location=%s, format=%s, register_link=%s,
-                    event_end_date=%s
+                    event_end_date=%s, is_rated=%s, registration_deadline=%s
                 WHERE id = %s
             """
             cur.execute(query, (
@@ -273,11 +339,32 @@ def modify_event(event_id):
                 data.get('event_briefing'), data.get('event_date'), data.get('event_time'), 
                 data.get('location'), data.get('format'), data.get('register_link'),
                 data.get('event_end_date') or None,
+                is_rated,
+                registration_deadline,
                 event_id
             ))
             if cur.rowcount == 0:
                 cur.close()
                 return jsonify({"error": "Event not found."}), 404
+
+            if not is_rated:
+                cur.execute(
+                    "SELECT DISTINCT user_id FROM tournament_rating_history WHERE event_id = %s",
+                    (event_id,),
+                )
+                affected_uids = [row[0] for row in cur.fetchall() if row and row[0] is not None]
+                if affected_uids:
+                    cur.execute("DELETE FROM tournament_rating_history WHERE event_id = %s", (event_id,))
+                    cur.execute(
+                        """
+                        UPDATE tournament_configs
+                        SET ratings_applied = FALSE, ratings_applied_at = NULL, updated_at = NOW()
+                        WHERE event_id = %s
+                        """,
+                        (event_id,),
+                    )
+                    recalculate_all_club_ratings(cur, affected_uids)
+
             conn.commit()
             cur.close()
             return jsonify({"message": "Event updated successfully!"}), 200
@@ -289,6 +376,44 @@ def modify_event(event_id):
     finally:
         if conn:
             conn.close()
+
+@events_bp.route('/api/events/<int:event_id>/deadline', methods=['PUT', 'PATCH', 'OPTIONS'])
+@jwt_required(optional=True)
+def update_event_deadline(event_id):
+    if request.method == 'OPTIONS':
+        return jsonify({"message": "CORS preflight successful"}), 200
+
+    authorization_error = secretary_required()
+    if authorization_error:
+        return authorization_error
+
+    data = request.get_json(silent=True) or {}
+    registration_deadline, deadline_error = parse_registration_deadline(data.get('registration_deadline'))
+    if deadline_error:
+        return jsonify({"error": deadline_error}), 400
+
+    conn = None
+    try:
+        conn = get_db_connection()
+        with conn.cursor() as cur:
+            cur.execute(
+                "UPDATE events SET registration_deadline = %s WHERE id = %s",
+                (registration_deadline, event_id),
+            )
+            if cur.rowcount == 0:
+                return jsonify({"error": "Event not found."}), 404
+            conn.commit()
+            return jsonify({
+                "message": "Registration deadline updated successfully!",
+                "registration_deadline": registration_deadline.isoformat() if registration_deadline else None,
+            }), 200
+    except Exception as e:
+        print(f"Error updating registration deadline: {e}")
+        return jsonify({"error": "Database operation failed"}), 500
+    finally:
+        if conn:
+            conn.close()
+
 
 @events_bp.route('/api/events/debug_log', methods=['POST'])
 @jwt_required()

@@ -71,6 +71,7 @@ const getInitialAuthState = () => {
     isLoggedIn: true,
     token: storedToken,
     user: {
+      id: decoded.user_id ?? null,
       email: decoded.email || decoded.sub || storedEmail,
       is_admin: tokenSaysAdmin,
     },
@@ -106,6 +107,7 @@ export const AuthProvider = ({ children }) => {
       isLoggedIn: true,
       token: jwtToken,
       user: {
+        id: decoded.user_id ?? null,
         email: decoded.email || decoded.sub || storedEmail,
         is_admin: tokenSaysAdmin,
       },

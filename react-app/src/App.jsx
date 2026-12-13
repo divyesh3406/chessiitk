@@ -21,6 +21,7 @@ import AdminRoute from './components/AdminRoute';
 const Landing = React.lazy(() => import('./pages/Landing'));
 const Calendar = React.lazy(() => import('./pages/Calendar'));
 const Events = React.lazy(() => import('./pages/Events'));
+const Leaderboard = React.lazy(() => import('./pages/Leaderboard'));
 const Blogs = React.lazy(() => import('./pages/Blogs'));
 const BlogPost = React.lazy(() => import('./pages/BlogPost'));
 const UserProfile = React.lazy(() => import('./pages/UserProfile'));
@@ -150,6 +151,7 @@ function App() {
                 <Route path="/events/register/:id" element={<PageTransition><EventRegistration /></PageTransition>} />
                 <Route path="/events/pairings/:id" element={<PageTransition><Pairings /></PageTransition>} />
                 <Route path="/events/results/:id" element={<PageTransition><Results /></PageTransition>} />
+                <Route path="/leaderboard" element={<PageTransition><Leaderboard /></PageTransition>} />
                 <Route path="/blogs" element={<PageTransition><Blogs /></PageTransition>} />
                 <Route path="/blog/:id" element={<PageTransition><BlogPost /></PageTransition>} />
                 <Route path="/contact" element={<PageTransition><Contact /></PageTransition>} />
