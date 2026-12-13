@@ -66,6 +66,15 @@ def send_custom_email(receiver_email, subject, body):
     return deliver_email_sync(receiver_email, subject, body)
 
 
+def _email_failure_response(base_message):
+    from email_queue import get_last_email_error
+    reason = get_last_email_error()
+    payload = {"error": base_message}
+    if reason:
+        payload["details"] = reason
+    return jsonify(payload), 500
+
+
 def _cleanup_pending_otps(connection, emails):
     """Remove unsent OTP rows so a failed mail dispatch does not lock out retries."""
     cleaned = [e.strip().lower() for e in emails if e and e.strip()]
@@ -188,7 +197,7 @@ def generate_otp():
             return jsonify({"message": "OTPs sent successfully!"}), 200
 
         _cleanup_pending_otps(connection, [primary_email, secondary_email])
-        return jsonify({"error": "Failed to send verification email. Try again."}), 500
+        return _email_failure_response("Failed to send verification email. Try again.")
 
     except Exception as e:
         print(f"OTP Generation Error: {e}")
@@ -353,7 +362,7 @@ def forgot_password():
 
         # Remove unsent OTP so a retry isn't blocked for 60 seconds
         _cleanup_pending_otps(connection, [email])
-        return jsonify({"error": "Failed to send recovery email. Please try again shortly."}), 500
+        return _email_failure_response("Failed to send recovery email. Please try again shortly.")
 
     except Exception as e:
         print(f"Forgot Password Error: {e}")
@@ -540,7 +549,7 @@ def send_secondary_otp():
             return jsonify({"message": "Verification code sent to your new secondary email!"}), 200
 
         _cleanup_pending_otps(connection, [new_secondary_email])
-        return jsonify({"error": "Failed to send verification email. Please try again."}), 500
+        return _email_failure_response("Failed to send verification email. Please try again.")
     except Exception as e:
         print(f"Send Secondary OTP Failure: {e}")
         return jsonify({"error": "Internal server error."}), 500

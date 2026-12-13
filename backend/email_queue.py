@@ -10,18 +10,37 @@ import requests
 email_queue = queue.Queue()
 _worker_lock = threading.Lock()
 _worker_pid = None
+_thread_state = threading.local()
+
+
+def _clean_env(name, default=""):
+    raw = os.environ.get(name)
+    if raw is None:
+        return default
+    cleaned = raw.strip()
+    if len(cleaned) >= 2 and ((cleaned[0] == '"' and cleaned[-1] == '"') or (cleaned[0] == "'" and cleaned[-1] == "'")):
+        cleaned = cleaned[1:-1].strip()
+    return cleaned
+
+
+def _set_last_email_error(reason):
+    _thread_state.last_error = reason or ""
+
+
+def get_last_email_error():
+    return getattr(_thread_state, "last_error", "")
 
 
 def _collect_smtp_senders():
     senders = []
-    primary_email = os.environ.get("EMAIL_SENDER")
-    primary_pwd = os.environ.get("EMAIL_PASSWORD")
+    primary_email = _clean_env("EMAIL_SENDER")
+    primary_pwd = _clean_env("EMAIL_PASSWORD")
     if primary_email and primary_pwd:
         senders.append((primary_email, primary_pwd))
 
     for i in range(1, 5):
-        b_email = os.environ.get(f"EMAIL_SENDER_BACKUP_{i}") or os.environ.get(f"EMAIL_SENDER_{i}")
-        b_pwd = os.environ.get(f"EMAIL_PASSWORD_BACKUP_{i}") or os.environ.get(f"EMAIL_PASSWORD_{i}")
+        b_email = _clean_env(f"EMAIL_SENDER_BACKUP_{i}") or _clean_env(f"EMAIL_SENDER_{i}")
+        b_pwd = _clean_env(f"EMAIL_PASSWORD_BACKUP_{i}") or _clean_env(f"EMAIL_PASSWORD_{i}")
         if b_email and b_pwd:
             senders.append((b_email, b_pwd))
 
@@ -30,39 +49,54 @@ def _collect_smtp_senders():
 
 def deliver_email_sync(receiver_email, subject, body):
     """Send an email via Resend HTTPS API first, falling back to configured SMTP senders."""
-    resend_api_key = os.environ.get("RESEND_API_KEY")
+    reasons = []
+    resend_api_key = _clean_env("RESEND_API_KEY")
     if resend_api_key:
-        resend_from = os.environ.get("RESEND_FROM") or "Chess Club IITK <otp@chessclubiitk.in>"
+        configured_from = _clean_env("RESEND_FROM")
+        from_candidates = []
+        for candidate in (
+            configured_from,
+            "Chess Club IITK <otp@chessclubiitk.in>",
+            "Chess Club IITK <onboarding@resend.dev>",
+        ):
+            if candidate and candidate not in from_candidates:
+                from_candidates.append(candidate)
+
         url = "https://api.resend.com/emails"
         headers = {
             "Authorization": f"Bearer {resend_api_key}",
             "Content-Type": "application/json",
         }
-        payload = {
-            "from": resend_from,
-            "to": [receiver_email],
-            "subject": subject,
-            "text": body,
-        }
-        try:
-            response = requests.post(url, json=payload, headers=headers, timeout=5)
-            if response.status_code in (200, 201):
-                print(f"Email dispatched to {receiver_email} via Resend API ({resend_from})")
-                return True
-            print(f"Resend dispatch failure ({response.status_code}): {response.text}")
-            if "onboarding@resend.dev" not in resend_from:
-                fallback_payload = {**payload, "from": "Chess Club IITK <onboarding@resend.dev>"}
-                fallback_res = requests.post(url, json=fallback_payload, headers=headers, timeout=5)
-                if fallback_res.status_code in (200, 201):
-                    print(f"Email dispatched to {receiver_email} via Resend onboarding fallback")
+        for sender_from in from_candidates:
+            payload = {
+                "from": sender_from,
+                "to": [receiver_email],
+                "subject": subject,
+                "text": body,
+            }
+            try:
+                response = requests.post(url, json=payload, headers=headers, timeout=5)
+                if response.status_code in (200, 201):
+                    _set_last_email_error("")
+                    print(f"Email dispatched to {receiver_email} via Resend API ({sender_from})")
                     return True
-                print(f"Resend onboarding fallback failure ({fallback_res.status_code}): {fallback_res.text}")
-        except Exception as exc:
-            print(f"Resend API connection error: {exc}")
+                print(f"Resend dispatch failure ({response.status_code}) from {sender_from}: {response.text}")
+                reasons.append(f"Resend HTTP {response.status_code}")
+                if response.status_code in (401, 403) and "api key" in (response.text or "").lower():
+                    break
+            except Exception as exc:
+                print(f"Resend API connection error: {exc}")
+                reasons.append(f"Resend error: {type(exc).__name__}")
+                break
+    else:
+        reasons.append("RESEND_API_KEY not set")
 
     senders = _collect_smtp_senders()
     if not senders:
-        print("CRITICAL: No SMTP credentials available after Resend failure/absence.")
+        reasons.append("SMTP credentials not set")
+        summary = "; ".join(dict.fromkeys(reasons))
+        _set_last_email_error(summary)
+        print(f"CRITICAL: Email delivery failed for {receiver_email}: {summary}")
         return False
 
     last_error = None
@@ -77,6 +111,7 @@ def deliver_email_sync(receiver_email, subject, body):
                 server.starttls()
                 server.login(sender_email, sender_password)
                 server.send_message(msg)
+            _set_last_email_error("")
             print(f"Email dispatched to {receiver_email} using {sender_email} (port 587)")
             return True
         except Exception as e1:
@@ -84,13 +119,17 @@ def deliver_email_sync(receiver_email, subject, body):
                 with smtplib.SMTP_SSL("smtp.gmail.com", 465, timeout=4) as server:
                     server.login(sender_email, sender_password)
                     server.send_message(msg)
+                _set_last_email_error("")
                 print(f"Email dispatched to {receiver_email} using {sender_email} (port 465)")
                 return True
             except Exception as e2:
                 last_error = e2
+                reasons.append(f"SMTP {type(e2).__name__}")
                 print(f"SMTP failure for {sender_email} (587: {e1}, 465: {e2})")
 
-    print(f"CRITICAL: All email senders failed for {receiver_email}. Last error: {last_error}")
+    summary = "; ".join(dict.fromkeys(reasons))
+    _set_last_email_error(summary)
+    print(f"CRITICAL: All email senders failed for {receiver_email} ({summary}). Last error: {last_error}")
     return False
 
 

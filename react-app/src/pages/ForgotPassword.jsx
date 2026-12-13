@@ -39,7 +39,7 @@ const ForgotPassword = () => {
       const data = await response.json();
 
       if (!response.ok) {
-        setError(data.error || 'Failed to send reset code');
+        setError(data.details ? `${data.error} (${data.details})` : (data.error || 'Failed to send reset code'));
       } else {
         setSuccess('Reset code sent to your email!');
         setStep(2);
