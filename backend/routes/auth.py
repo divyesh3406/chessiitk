@@ -25,7 +25,7 @@ MAX_OTP_ATTEMPTS = 5
 def verify_otp(cursor, email, provided_otp):
     """Verify an unexpired OTP while atomically enforcing a small guess budget."""
     cursor.execute(
-        "SELECT otp, attempts FROM pending_otps WHERE email = %s "
+        "SELECT otp, attempts FROM pending_otps WHERE LOWER(email) = LOWER(%s) "
         "AND created_at >= NOW() - INTERVAL '15 minutes' FOR UPDATE",
         (email,),
     )
@@ -37,7 +37,7 @@ def verify_otp(cursor, email, provided_otp):
     if attempts >= MAX_OTP_ATTEMPTS:
         return False
     if not secrets.compare_digest(str(stored_otp), str(provided_otp)):
-        cursor.execute("UPDATE pending_otps SET attempts = attempts + 1 WHERE email = %s", (email,))
+        cursor.execute("UPDATE pending_otps SET attempts = attempts + 1 WHERE LOWER(email) = LOWER(%s)", (email,))
         return False
     return True
 
@@ -61,15 +61,25 @@ def is_valid_password(password):
 # --- HELPER FUNCTIONS ---
 
 def send_custom_email(receiver_email, subject, body):
+    """Synchronously dispatch OTP/auth emails via Resend API with SMTP failover."""
+    from email_queue import deliver_email_sync
+    return deliver_email_sync(receiver_email, subject, body)
 
-    """Queues the email into the native Python background thread for asynchronous processing"""
-    from email_queue import queue_email
+
+def _cleanup_pending_otps(connection, emails):
+    """Remove unsent OTP rows so a failed mail dispatch does not lock out retries."""
+    cleaned = [e.strip().lower() for e in emails if e and e.strip()]
+    if not cleaned:
+        return
     try:
-        queue_email(receiver_email, subject, body)
-        return True
-    except Exception as e:
-        print(f"Failed to queue email: {e}")
-        return False
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "DELETE FROM pending_otps WHERE LOWER(email) = ANY(%s)",
+                (cleaned,),
+            )
+            connection.commit()
+    except Exception:
+        pass
 
 
 
@@ -78,8 +88,8 @@ def send_custom_email(receiver_email, subject, body):
 @auth_bp.route('/send-otp', methods=['POST'])
 def generate_otp():
     data = request.get_json(silent=True) or {}
-    primary_email = (data.get('email') or '').strip()
-    secondary_email = (data.get('secondary_email') or '').strip()
+    primary_email = (data.get('email') or '').strip().lower()
+    secondary_email = (data.get('secondary_email') or '').strip().lower()
     chess_username = (data.get('chess_username') or '').strip()
 
     if not primary_email or not IITK_EMAIL_REGEX.match(primary_email):
@@ -136,8 +146,8 @@ def generate_otp():
         connection = get_db_connection()
         with connection.cursor() as cursor:
             cursor.execute(
-                "SELECT 1 FROM pending_otps WHERE email = %s AND created_at >= NOW() - INTERVAL '60 seconds'",
-                (primary_email,)
+                "SELECT 1 FROM pending_otps WHERE LOWER(email) IN (LOWER(%s), LOWER(%s)) AND created_at >= NOW() - INTERVAL '60 seconds'",
+                (primary_email, secondary_email)
             )
             if cursor.fetchone():
                 return jsonify({"error": "Please wait before requesting another verification code."}), 429
@@ -156,6 +166,10 @@ def generate_otp():
                 else:
                     return jsonify({"error": "The specified primary or secondary email is already linked to an account."}), 409
 
+            cursor.execute(
+                "DELETE FROM pending_otps WHERE LOWER(email) IN (LOWER(%s), LOWER(%s)) AND email NOT IN (%s, %s)",
+                (primary_email, secondary_email, primary_email, secondary_email),
+            )
             # Save/Renew temporary OTP record
             sql = """
                 INSERT INTO pending_otps (email, otp) 
@@ -169,11 +183,12 @@ def generate_otp():
         email_body_1 = f"Welcome to the Community!\n\nYour verification code is: {primary_otp}\n\nUse this to complete your registration."
         email_body_2 = f"Welcome to the Community!\n\nYour verification code is: {secondary_otp}\n\nUse this to complete your registration."
         primary_sent = send_custom_email(primary_email, 'Chess Club IITK - Verification Code', email_body_1)
-        secondary_sent = send_custom_email(secondary_email, 'Chess Club IITK - Verification Code', email_body_2)
+        secondary_sent = send_custom_email(secondary_email, 'Chess Club IITK - Verification Code', email_body_2) if primary_sent else False
         if primary_sent and secondary_sent:
             return jsonify({"message": "OTPs sent successfully!"}), 200
-        else:
-            return jsonify({"error": "Failed to send email. Try again."}), 500
+
+        _cleanup_pending_otps(connection, [primary_email, secondary_email])
+        return jsonify({"error": "Failed to send verification email. Try again."}), 500
 
     except Exception as e:
         print(f"OTP Generation Error: {e}")
@@ -186,8 +201,8 @@ def generate_otp():
 @auth_bp.route('/verify-register', methods=['POST'])
 def verify_and_register():
     data = request.get_json(silent=True) or {}
-    email = (data.get('email') or '').strip()
-    secondary_email = (data.get('secondary_email') or '').strip()
+    email = (data.get('email') or '').strip().lower()
+    secondary_email = (data.get('secondary_email') or '').strip().lower()
     primary_user_otp = str(data.get('primary_otp') or '').strip()
     secondary_user_otp = str(data.get('secondary_otp') or '').strip()
     password = data.get('password') or ''
@@ -263,7 +278,7 @@ def verify_and_register():
             )
             
             # 4. Clean up transient database entries
-            cursor.execute("DELETE FROM pending_otps WHERE email IN (%s, %s)", (email, secondary_email))
+            cursor.execute("DELETE FROM pending_otps WHERE LOWER(email) IN (LOWER(%s), LOWER(%s))", (email, secondary_email))
             connection.commit()
             
             return jsonify({"message": "Account created successfully!"}), 201
@@ -286,7 +301,7 @@ def verify_and_register():
 @auth_bp.route('/forgot-password', methods=['POST'])
 def forgot_password():
     data = request.get_json(silent=True) or {}
-    email = (data.get('email') or '').strip()
+    email = (data.get('email') or '').strip().lower()
 
     if not email or not EMAIL_REGEX.match(email):
         return jsonify({"error": "A valid email address is required."}), 400
@@ -306,13 +321,13 @@ def forgot_password():
             if not recipient_allowed or not ip_allowed:
                 return jsonify({"message": "If an account exists, a recovery code has been sent."}), 200
 
-            # 1. Check if the user exists
+            # 1. Check if the user exists (by primary IITK email or secondary recovery email)
             cursor.execute("SELECT id FROM users WHERE LOWER(email) = LOWER(%s) OR LOWER(secondary_email) = LOWER(%s)", (email, email))
             account_exists = cursor.fetchone() is not None
 
             # Rate limit check on OTP requests
             cursor.execute(
-                "SELECT 1 FROM pending_otps WHERE email = %s AND created_at >= NOW() - INTERVAL '60 seconds'",
+                "SELECT 1 FROM pending_otps WHERE LOWER(email) = LOWER(%s) AND created_at >= NOW() - INTERVAL '60 seconds'",
                 (email,)
             )
             if cursor.fetchone():
@@ -323,6 +338,7 @@ def forgot_password():
             if not account_exists:
                 return jsonify({"message": "If an account exists, a recovery code has been sent."}), 200
 
+            cursor.execute("DELETE FROM pending_otps WHERE LOWER(email) = LOWER(%s) AND email <> %s", (email, email))
             sql = """
                 INSERT INTO pending_otps (email, otp) VALUES (%s, %s)
                 ON CONFLICT (email) DO UPDATE SET otp = EXCLUDED.otp, created_at = CURRENT_TIMESTAMP, attempts = 0
@@ -330,12 +346,14 @@ def forgot_password():
             cursor.execute(sql, (email, otp))
             connection.commit()
 
-        # 3. Send using generic email helper
+        # 3. Send synchronously so genuine failures are reported instead of silently dropped
         body = f"Forgot your password? Use this recovery code to reset it: {otp}\n\nIf you didn't request this, ignore it."
         if send_custom_email(email, "Chess Club IITK - Password Recovery", body):
             return jsonify({"message": "If an account exists, a recovery code has been sent."}), 200
-        else:
-            return jsonify({"error": "Failed to send email. Try again."}), 500
+
+        # Remove unsent OTP so a retry isn't blocked for 60 seconds
+        _cleanup_pending_otps(connection, [email])
+        return jsonify({"error": "Failed to send recovery email. Please try again shortly."}), 500
 
     except Exception as e:
         print(f"Forgot Password Error: {e}")
@@ -348,7 +366,7 @@ def forgot_password():
 @auth_bp.route('/reset-password', methods=['POST'])
 def reset_password():
     data = request.get_json(silent=True) or {}
-    email = (data.get('email') or '').strip()
+    email = (data.get('email') or '').strip().lower()
     user_otp = str(data.get('otp') or '').strip()
     new_password = data.get('new_password') or ''
 
@@ -373,7 +391,7 @@ def reset_password():
 
             # Update master system values (by primary email or secondary email)
             cursor.execute("UPDATE users SET password_hash = %s, token_version = token_version + 1 WHERE LOWER(email) = LOWER(%s) OR LOWER(secondary_email) = LOWER(%s)", (password_hash, email, email))
-            cursor.execute("DELETE FROM pending_otps WHERE email = %s", (email,))
+            cursor.execute("DELETE FROM pending_otps WHERE LOWER(email) = LOWER(%s)", (email,))
             connection.commit()
 
             return jsonify({"message": "Password updated successfully!"}), 200
@@ -466,7 +484,7 @@ def get_user_profile_stats(email):
 def send_secondary_otp():
     data = request.get_json(silent=True) or {}
     email = (data.get('email') or '').strip()
-    new_secondary_email = (data.get('secondary_email') or '').strip()
+    new_secondary_email = (data.get('secondary_email') or '').strip().lower()
 
     if not email or not new_secondary_email:
         return jsonify({"error": "Primary and secondary email are required."}), 400
@@ -499,12 +517,16 @@ def send_secondary_otp():
 
             # Rate limit check on OTP requests
             cursor.execute(
-                "SELECT 1 FROM pending_otps WHERE email = %s AND created_at >= NOW() - INTERVAL '60 seconds'",
+                "SELECT 1 FROM pending_otps WHERE LOWER(email) = LOWER(%s) AND created_at >= NOW() - INTERVAL '60 seconds'",
                 (new_secondary_email,)
             )
             if cursor.fetchone():
                 return jsonify({"error": "Please wait before requesting another verification code."}), 429
 
+            cursor.execute(
+                "DELETE FROM pending_otps WHERE LOWER(email) = LOWER(%s) AND email <> %s",
+                (new_secondary_email, new_secondary_email),
+            )
             # Save OTP
             sql = """
                 INSERT INTO pending_otps (email, otp) VALUES (%s, %s)
@@ -516,8 +538,9 @@ def send_secondary_otp():
         body = f"Use this verification code to confirm your new secondary recovery email: {otp}\n\nIf you didn't request this change, please ignore this email."
         if send_custom_email(new_secondary_email, "Chess Club IITK - Secondary Email Verification", body):
             return jsonify({"message": "Verification code sent to your new secondary email!"}), 200
-        else:
-            return jsonify({"error": "Failed to send verification email. Please try again."}), 500
+
+        _cleanup_pending_otps(connection, [new_secondary_email])
+        return jsonify({"error": "Failed to send verification email. Please try again."}), 500
     except Exception as e:
         print(f"Send Secondary OTP Failure: {e}")
         return jsonify({"error": "Internal server error."}), 500

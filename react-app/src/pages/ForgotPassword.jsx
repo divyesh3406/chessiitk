@@ -112,15 +112,18 @@ const ForgotPassword = () => {
           <form className="mt-8 space-y-6" onSubmit={handleSendResetCode}>
             <div className="space-y-5 rounded-md shadow-sm">
               <div>
-                <label className="block text-[10px] font-bold text-on-surface-variant uppercase tracking-[0.2em] mb-2 ml-1">Account Email</label>
+                <label className="block text-[10px] font-bold text-on-surface-variant uppercase tracking-[0.2em] mb-2 ml-1">Account or Recovery Email</label>
                 <input
                   type="email"
                   required
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   className="appearance-none relative block w-full px-4 py-3.5 border border-outline-variant/20 bg-surface-container-lowest placeholder-on-surface-variant/30 text-on-surface rounded-xl focus:outline-none focus:ring-1 focus:ring-primary focus:border-primary sm:text-sm"
-                  placeholder="student@iitk.ac.in"
+                  placeholder="student@iitk.ac.in or recovery email"
                 />
+                <p className="text-[11px] text-on-surface-variant/70 mt-2 ml-1">
+                  You can enter either your IITK email or your secondary recovery email.
+                </p>
               </div>
             </div>
             <div className="pt-2">
