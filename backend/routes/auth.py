@@ -17,7 +17,7 @@ from security_controls import consume_rate_limit, get_client_address, verify_rec
 auth_bp = Blueprint('auth', __name__)
 
 EMAIL_REGEX = re.compile(r'^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$')
-IITK_EMAIL_REGEX = re.compile(r'^[a-zA-Z0-9._%+-]+@iitk\.ac\.in$', re.IGNORECASE)
+IITK_EMAIL_REGEX = re.compile(r'^[a-zA-Z0-9._%+-]+[0-9]{2}@iitk\.ac\.in$', re.IGNORECASE)
 CHESS_USERNAME_REGEX = re.compile(r'^[a-zA-Z0-9_-]{1,50}$')
 MAX_OTP_ATTEMPTS = 5
 
@@ -61,103 +61,16 @@ def is_valid_password(password):
 # --- HELPER FUNCTIONS ---
 
 def send_custom_email(receiver_email, subject, body):
-    """Generic helper function to handle securely emailing IITK students via Resend with SMTP failover"""
-    resend_api_key = os.environ.get("RESEND_API_KEY")
-    if resend_api_key:
-        resend_from = os.environ.get("RESEND_FROM") or "Chess Club IITK <otp@chessclubiitk.in>"
-        url = "https://api.resend.com/emails"
-        headers = {
-            "Authorization": f"Bearer {resend_api_key}",
-            "Content-Type": "application/json"
-        }
-        payload = {
-            "from": resend_from,
-            "to": [receiver_email],
-            "subject": subject,
-            "text": body
-        }
-        try:
-            response = requests.post(url, json=payload, headers=headers, timeout=5)
-            if response.status_code in [200, 201]:
-                print(f"Email successfully dispatched to {receiver_email} using Resend API ({resend_from})")
-                return True
-            else:
-                print(f"Resend dispatch failure ({response.status_code}): {response.text}")
-                # Fallback to default Resend onboarding sender if custom domain is not yet verified
-                if "onboarding@resend.dev" not in resend_from:
-                    fallback_payload = {**payload, "from": "Chess Club IITK <onboarding@resend.dev>"}
-                    fallback_res = requests.post(url, json=fallback_payload, headers=headers, timeout=5)
-                    if fallback_res.status_code in [200, 201]:
-                        print(f"Email successfully dispatched to {receiver_email} using Resend API (onboarding fallback)")
-                        return True
-                    else:
-                        print(f"Resend onboarding fallback failure ({fallback_res.status_code}): {fallback_res.text}")
-        except Exception as e:
-            print(f"Resend API connection error: {e}")
 
-    senders = []
-    
-    # 1. Primary Chess Club credentials
-    primary_email = os.environ.get("EMAIL_SENDER")
-    primary_pwd = os.environ.get("EMAIL_PASSWORD")
-    if primary_email and primary_pwd:
-        senders.append((primary_email, primary_pwd))
-        
-    # 2. Backup credentials (up to 4 backup mail accounts)
-    for i in range(1, 5):
-        b_email = os.environ.get(f"EMAIL_SENDER_BACKUP_{i}") or os.environ.get(f"EMAIL_SENDER_{i}")
-        b_pwd = os.environ.get(f"EMAIL_PASSWORD_BACKUP_{i}") or os.environ.get(f"EMAIL_PASSWORD_{i}")
-        if b_email and b_pwd:
-            senders.append((b_email, b_pwd))
-            
-    # Fallback default if absolutely no sender environment variables are populated
-    if not senders:
-        senders.append(("chessclubiitk.auth@gmail.com", "ceennbqbhorccezd"))
- 
-    is_debug = False
+    """Queues the email into the native Python background thread for asynchronous processing"""
+    from email_queue import queue_email
     try:
-        is_debug = current_app.debug
-    except Exception:
-        pass
-
-    last_error = None
-    for sender_email, sender_password in senders:
-        msg = MIMEText(body)
-        msg['Subject'] = subject
-        msg['From'] = sender_email
-        msg['To'] = receiver_email
-        
-        # Try TLS port 587 first, then SSL port 465, with short 4s timeout so it never hangs on GCP VM
-        try:
-            with smtplib.SMTP('smtp.gmail.com', 587, timeout=4) as server:
-                server.starttls()
-                server.login(sender_email, sender_password)
-                server.send_message(msg)
-            print(f"Email successfully dispatched to {receiver_email} using {sender_email} (port 587)")
-            return True
-        except Exception as e1:
-            try:
-                with smtplib.SMTP_SSL('smtp.gmail.com', 465, timeout=4) as server:
-                    server.login(sender_email, sender_password)
-                    server.send_message(msg)
-                print(f"Email successfully dispatched to {receiver_email} using {sender_email} (port 465)")
-                return True
-            except Exception as e2:
-                last_error = e2
-                print(f"Email Dispatch Failure using {sender_email} (587: {e1}, 465: {e2}). Retrying with next backup...")
-
-    # Log to terminal in development if all SMTP servers failed
-    if is_debug:
-        print("\n" + "="*80)
-        print(f"[DEVELOPMENT MODE] ALL EMAILS FAILED. Fallback details:")
-        print(f"[DEVELOPMENT MODE] Email to: {receiver_email}")
-        print(f"[DEVELOPMENT MODE] Subject: {subject}")
-        print(f"[DEVELOPMENT MODE] Body:\n{body}")
-        print("="*80 + "\n")
+        queue_email(receiver_email, subject, body)
         return True
+    except Exception as e:
+        print(f"Failed to queue email: {e}")
+        return False
 
-    print(f"CRITICAL: All OTP senders failed. Last error: {last_error}")
-    return False
 
 
 # --- SIGNUP / OTP ROUTES ---
@@ -170,13 +83,13 @@ def generate_otp():
     chess_username = (data.get('chess_username') or '').strip()
 
     if not primary_email or not IITK_EMAIL_REGEX.match(primary_email):
-        return jsonify({"error": "You must use a valid @iitk.ac.in email address."}), 400
+        return jsonify({"error": "You must use a valid @iitk.ac.in email address with your 2-digit year identifier (e.g. username25@iitk.ac.in)."}), 400
 
     if not secondary_email or not EMAIL_REGEX.match(secondary_email):
         return jsonify({"error": "A valid secondary recovery email address is required."}), 400
 
     if secondary_email.lower().endswith('@iitk.ac.in') and not IITK_EMAIL_REGEX.match(secondary_email):
-        return jsonify({"error": "Secondary IITK email must be a valid @iitk.ac.in address."}), 400
+        return jsonify({"error": "Secondary IITK email must contain your 2-digit year identifier before @iitk.ac.in (e.g. username25@iitk.ac.in)."}), 400
 
     if primary_email.lower() == secondary_email.lower():
         return jsonify({"error": "Secondary email must be different from your primary IITK email."}), 400
@@ -193,7 +106,7 @@ def generate_otp():
         rate_connection = get_db_connection()
         with rate_connection.cursor() as cursor:
             client_address = get_client_address(request)
-            recipient_allowed = consume_rate_limit(cursor, "signup-secondary", secondary_email, 10, 3600)
+            recipient_allowed = consume_rate_limit(cursor, "signup-secondary", secondary_email, 3, 3600)
             ip_allowed = consume_rate_limit(cursor, "signup-ip", client_address, 200, 3600)
             rate_connection.commit()
             if not recipient_allowed or not ip_allowed:
@@ -294,7 +207,7 @@ def verify_and_register():
         return jsonify({"error": "A valid secondary recovery email address is required."}), 400
 
     if secondary_email.lower().endswith('@iitk.ac.in') and not IITK_EMAIL_REGEX.match(secondary_email):
-        return jsonify({"error": "Secondary IITK email must be a valid @iitk.ac.in address."}), 400
+        return jsonify({"error": "Secondary IITK email must contain your 2-digit year identifier before @iitk.ac.in."}), 400
 
     if email.lower() == secondary_email.lower():
         return jsonify({"error": "Secondary email must be different from your primary IITK email."}), 400
@@ -1086,3 +999,4 @@ def handle_alumni_request():
         "success": True,
         "message": "Admins have been notified. Please wait while your request is processed."
     }), 200
+
