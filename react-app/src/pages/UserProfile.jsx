@@ -789,7 +789,7 @@ const UserProfile = () => {
                             )}
                             {item.has_pairings && (
                               <Link
-                                to={`/events/${item.event_id}/pairings`}
+                                to={`/events/pairings/${item.event_id}`}
                                 className="inline-flex items-center gap-1 px-3 py-1 rounded-xl bg-surface-container hover:bg-primary hover:text-on-primary text-xs font-bold text-on-surface border border-outline-variant/20 transition-colors"
                               >
                                 Pairings

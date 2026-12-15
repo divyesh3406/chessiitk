@@ -214,7 +214,7 @@ const EventRegistration = () => {
             </p>
             <div className="flex flex-wrap items-center justify-center gap-3">
               <Link
-                to={`/events/${String(event.id).replace('db-', '')}/pairings`}
+                to={`/events/pairings/${String(event.id).replace('db-', '')}`}
                 className="px-7 py-3 bg-primary text-on-primary hover:bg-[#d4af37] transition-all rounded-lg text-xs font-bold uppercase tracking-widest"
               >
                 View Live Standings

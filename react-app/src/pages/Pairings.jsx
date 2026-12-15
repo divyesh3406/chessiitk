@@ -91,17 +91,6 @@ const Pairings = () => {
   const [busyAction, setBusyAction] = useState('');
   const [configForm, setConfigForm] = useState({ total_rounds: 5, initial_color: 'W' });
 
-  // Add walk-in player modal/form
-  const [showAddPlayer, setShowAddPlayer] = useState(false);
-  const [newPlayer, setNewPlayer] = useState({
-    name: '',
-    roll_no: '',
-    email: '',
-    chess_username: '',
-    rating: '0',
-    title: '',
-  });
-
   // Inline player edit state
   const [editingPlayerId, setEditingPlayerId] = useState(null);
   const [editPlayerForm, setEditPlayerForm] = useState({});
@@ -343,33 +332,6 @@ const Pairings = () => {
         headers: { Authorization: `Bearer ${token}` },
       });
       const data = await parseAdminResponse(res, 'Failed to re-seed players.');
-      showMessage('success', data.message);
-      await fetchPairingsData(true);
-    } catch (err) {
-      showMessage('error', err.message);
-    } finally {
-      setBusyAction('');
-    }
-  };
-
-  const handleAddWalkIn = async (e) => {
-    e.preventDefault();
-    setBusyAction('add-player');
-    try {
-      const res = await fetch(`${API_BASE_URL}/api/admin/events/${cleanEventId}/pairings/players`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
-        },
-        body: JSON.stringify({
-          ...newPlayer,
-          rating: Number(newPlayer.rating || 0),
-        }),
-      });
-      const data = await parseAdminResponse(res, 'Failed to add player.');
-      setNewPlayer({ name: '', roll_no: '', email: '', chess_username: '', rating: '0', title: '' });
-      setShowAddPlayer(false);
       showMessage('success', data.message);
       await fetchPairingsData(true);
     } catch (err) {
@@ -1033,13 +995,6 @@ const Pairings = () => {
             {isAdmin && (
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="flex items-center gap-3">
-                  <button
-                    type="button"
-                    onClick={() => setShowAddPlayer((v) => !v)}
-                    className="px-4 py-2 rounded-xl bg-primary text-[#3c2f00] font-bold text-xs uppercase tracking-wider hover:bg-[#d4af37] transition-colors"
-                  >
-                    + Add Walk-in Player
-                  </button>
                   {rounds.length === 0 && players.length > 0 && (
                     <button
                       type="button"
@@ -1055,77 +1010,6 @@ const Pairings = () => {
                   FIDE seeding order: Rating (desc) → Title → Name (A–Z)
                 </span>
               </div>
-            )}
-
-            {isAdmin && showAddPlayer && (
-              <form
-                onSubmit={handleAddWalkIn}
-                className="bg-surface-container-low border border-primary/25 rounded-2xl p-5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3 items-end"
-              >
-                <div className="lg:col-span-2">
-                  <label className="block text-[10px] font-mono uppercase text-zinc-400 mb-1">Full Name *</label>
-                  <input
-                    required
-                    value={newPlayer.name}
-                    onChange={(e) => setNewPlayer({ ...newPlayer, name: e.target.value })}
-                    placeholder="Player Name"
-                    className="w-full px-3 py-2 bg-[#111111] border border-gray-800 rounded-lg text-xs text-white focus:border-primary focus:outline-none"
-                  />
-                </div>
-                <div>
-                  <label className="block text-[10px] font-mono uppercase text-zinc-400 mb-1">Roll No</label>
-                  <input
-                    value={newPlayer.roll_no}
-                    onChange={(e) => setNewPlayer({ ...newPlayer, roll_no: e.target.value })}
-                    placeholder="230123"
-                    className="w-full px-3 py-2 bg-[#111111] border border-gray-800 rounded-lg text-xs text-white focus:border-primary focus:outline-none"
-                  />
-                </div>
-                <div>
-                  <label className="block text-[10px] font-mono uppercase text-zinc-400 mb-1">FIDE / Club Rating</label>
-                  <input
-                    type="number"
-                    min={0}
-                    value={newPlayer.rating}
-                    onChange={(e) => setNewPlayer({ ...newPlayer, rating: e.target.value })}
-                    className="w-full px-3 py-2 bg-[#111111] border border-gray-800 rounded-lg text-xs text-white focus:border-primary focus:outline-none"
-                  />
-                </div>
-                <div>
-                  <label className="block text-[10px] font-mono uppercase text-zinc-400 mb-1">Title</label>
-                  <select
-                    value={newPlayer.title}
-                    onChange={(e) => setNewPlayer({ ...newPlayer, title: e.target.value })}
-                    className="w-full px-3 py-2 bg-[#111111] border border-gray-800 rounded-lg text-xs text-white focus:border-primary focus:outline-none"
-                  >
-                    <option value="">None</option>
-                    <option value="GM">GM</option>
-                    <option value="IM">IM</option>
-                    <option value="FM">FM</option>
-                    <option value="CM">CM</option>
-                    <option value="WGM">WGM</option>
-                    <option value="WIM">WIM</option>
-                    <option value="WFM">WFM</option>
-                    <option value="WCM">WCM</option>
-                  </select>
-                </div>
-                <div className="flex gap-2">
-                  <button
-                    type="submit"
-                    disabled={busyAction === 'add-player'}
-                    className="flex-1 px-4 py-2 bg-primary text-[#3c2f00] rounded-lg font-bold text-xs uppercase tracking-wider"
-                  >
-                    Add
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setShowAddPlayer(false)}
-                    className="px-3 py-2 bg-zinc-800 text-zinc-300 rounded-lg text-xs"
-                  >
-                    Cancel
-                  </button>
-                </div>
-              </form>
             )}
 
             <div className="bg-surface-container-low border border-outline-variant/20 rounded-2xl overflow-hidden shadow-xl">

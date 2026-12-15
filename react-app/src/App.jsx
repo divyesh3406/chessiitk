@@ -150,6 +150,7 @@ function App() {
                 <Route path="/events" element={<PageTransition><Events /></PageTransition>} />
                 <Route path="/events/register/:id" element={<PageTransition><EventRegistration /></PageTransition>} />
                 <Route path="/events/pairings/:id" element={<PageTransition><Pairings /></PageTransition>} />
+                <Route path="/events/:id/pairings" element={<PageTransition><Pairings /></PageTransition>} />
                 <Route path="/events/results/:id" element={<PageTransition><Results /></PageTransition>} />
                 <Route path="/leaderboard" element={<PageTransition><Leaderboard /></PageTransition>} />
                 <Route path="/blogs" element={<PageTransition><Blogs /></PageTransition>} />
