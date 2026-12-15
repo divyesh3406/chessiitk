@@ -210,38 +210,6 @@ class FideMultiRoundSimulationTests(unittest.TestCase):
     def test_seven_round_swiss_23_players_odd(self):
         self._simulate_tournament(23, 7)
 
-    def test_ten_round_swiss_20_players(self):
-        players = seed_players(make_players(20))
-        history = []
-        played_pairs = set()
-
-        for r in range(1, 11):
-            boards = generate_fide_pairings(players, history, r)
-            self.assertEqual(len(boards), 10)
-            for idx, b in enumerate(boards):
-                self.assertFalse(b.is_bye)
-                pair = tuple(sorted((b.white_player_id, b.black_player_id)))
-                self.assertNotIn(pair, played_pairs, f"C.1 violated in round {r}: rematch {pair}")
-                played_pairs.add(pair)
-                if (idx + r) % 4 == 0:
-                    res = "1/2-1/2"
-                elif b.white_player_id < b.black_player_id:
-                    res = "1-0"
-                else:
-                    res = "0-1"
-                history.append({
-                    "round_number": r,
-                    "board_number": b.board_number,
-                    "white_player_id": b.white_player_id,
-                    "black_player_id": b.black_player_id,
-                    "result": res,
-                    "is_bye": False,
-                })
-
-        standings = compute_standings(players, history)
-        self.assertEqual(len(standings), 20)
-        self.assertEqual([row["rank"] for row in standings], list(range(1, 21)))
-
 
 if __name__ == "__main__":
     unittest.main()

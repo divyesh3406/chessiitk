@@ -680,86 +680,6 @@ def _solve_brackets(
     return backtrack(0, [])
 
 
-def _solve_collapsed_mrv_fallback(
-    active_states: List[PlayerState],
-    initial_color: str,
-    max_steps: int = 8000,
-) -> Optional[Tuple[List[Tuple[PlayerState, PlayerState]], Optional[PlayerState]]]:
-    """
-    Collapsed-bracket fallback for late rounds in small fields where greedy scorebracket
-    splits hit a deadlock. Enforces C.1 (no rematches) and C.2 (no duplicate PAB) while
-    minimizing score difference and color penalties via MRV backtracking.
-    """
-    ordered = sorted(active_states, key=_compare_rank_key)
-    bye_options: List[Optional[PlayerState]]
-    if len(ordered) % 2 == 1:
-        bye_options = [st for st in reversed(ordered) if not st.had_pab]
-        if not bye_options:
-            return None
-    else:
-        bye_options = [None]
-
-    for bye_player in bye_options:
-        pool = [st for st in ordered if bye_player is None or st.id != bye_player.id]
-        pool_ids = {st.id for st in pool}
-        by_id = {st.id: st for st in pool}
-
-        adj: Dict[int, List[PlayerState]] = {}
-        for a in pool:
-            cands = []
-            for b in pool:
-                if a.id == b.id or not _can_pair_strict(a, b, allow_repeat_color=True):
-                    continue
-                w, _ = allocate_colors(a, b, initial_color=initial_color)
-                av, sv, mv = _pair_color_penalty(a, b, w)
-                cands.append((
-                    (round(abs(a.score - b.score), 4), av, sv, mv, b.seed_no),
-                    b,
-                ))
-            cands.sort(key=lambda item: item[0])
-            adj[a.id] = [b for _, b in cands]
-
-        steps = 0
-
-        def dfs(remaining: Set[int], acc: List[Tuple[PlayerState, PlayerState]]) -> Optional[List[Tuple[PlayerState, PlayerState]]]:
-            nonlocal steps
-            if not remaining:
-                return acc
-            steps += 1
-            if steps > max_steps:
-                return None
-
-            # Pick the most constrained player (MRV) first; tiebreak by higher score / lower seed
-            chosen_id = None
-            chosen_opts: List[PlayerState] = []
-            best_key = None
-            for pid in remaining:
-                opts = [b for b in adj[pid] if b.id in remaining]
-                if not opts:
-                    return None
-                st = by_id[pid]
-                key = (len(opts), -st.score, st.seed_no)
-                if best_key is None or key < best_key:
-                    best_key = key
-                    chosen_id = pid
-                    chosen_opts = opts
-
-            assert chosen_id is not None
-            p = by_id[chosen_id]
-            next_base = remaining - {chosen_id}
-            for opp in chosen_opts:
-                res = dfs(next_base - {opp.id}, acc + [(p, opp)])
-                if res is not None:
-                    return res
-            return None
-
-        matched = dfs(pool_ids, [])
-        if matched is not None:
-            return (matched, bye_player)
-
-    return None
-
-
 def generate_fide_pairings(
     players: Sequence[PlayerRecord],
     historical_pairings: Sequence[dict],
@@ -801,10 +721,6 @@ def generate_fide_pairings(
         # relax C.3 while still strictly preserving C.1 (no rematches) and C.2 (no duplicate PAB).
         if solution is None:
             solution = _solve_brackets(brackets, initial_color=initial_color, allow_repeat_color=True)
-        # Pass 3: If strict bracket splits deadlocked in very late rounds (e.g. 10 rounds in a 20-player pool),
-        # collapse scorebrackets using MRV matching while strictly preserving C.1 (no rematches) and C.2 (no duplicate PAB).
-        if solution is None:
-            solution = _solve_collapsed_mrv_fallback(active_states, initial_color=initial_color)
         if solution is None:
             raise PairingError(
                 "Could not find a valid FIDE pairing without rematches or duplicate byes. "
