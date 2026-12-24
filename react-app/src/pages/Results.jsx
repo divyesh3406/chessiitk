@@ -63,6 +63,8 @@ const Results = () => {
   }, [event]);
 
   // Determine which columns to show based on whether ANY row has data for that column
+  const hasTitle = standings.some(row => row.title && String(row.title).trim() !== '');
+  const hasRating = standings.some(row => row.rating !== undefined && row.rating !== null && String(row.rating).trim() !== '');
   const hasRollNo = standings.some(row => row.roll_no && row.roll_no.trim() !== '');
   const hasScore = standings.some(row => row.score && row.score.trim() !== '');
   const hasTb1 = standings.some(row => row.tb1 && row.tb1.trim() !== '');
@@ -106,10 +108,12 @@ const Results = () => {
                 <thead>
                   <tr className="bg-surface-container/50 border-b border-outline-variant/20">
                     <th className="py-4 px-6 text-xs font-label uppercase tracking-widest text-on-surface-variant font-bold w-20 text-center">Rank</th>
+                    {hasTitle && <th className="py-4 px-4 text-xs font-label uppercase tracking-widest text-on-surface-variant font-bold text-center w-20">Title</th>}
                     <th className="py-4 px-6 text-xs font-label uppercase tracking-widest text-on-surface-variant font-bold">Player Name</th>
+                    {hasRating && <th className="py-4 px-6 text-xs font-label uppercase tracking-widest text-on-surface-variant font-bold text-center">Rating</th>}
                     {hasRollNo && <th className="py-4 px-6 text-xs font-label uppercase tracking-widest text-on-surface-variant font-bold">Roll No</th>}
-                    {hasScore && <th className="py-4 px-6 text-xs font-label uppercase tracking-widest text-on-surface-variant font-bold text-center">Score</th>}
-                    {hasTb1 && <th className="py-4 px-6 text-xs font-label uppercase tracking-widest text-on-surface-variant font-bold text-center">Tiebreak 1</th>}
+                    {hasScore && <th className="py-4 px-6 text-xs font-label uppercase tracking-widest text-on-surface-variant font-bold text-center">{hasRating || hasTitle ? 'Points' : 'Score'}</th>}
+                    {hasTb1 && <th className="py-4 px-6 text-xs font-label uppercase tracking-widest text-on-surface-variant font-bold text-center">{hasTb2 ? 'Tiebreak 1' : 'Buchholz'}</th>}
                     {hasTb2 && <th className="py-4 px-6 text-xs font-label uppercase tracking-widest text-on-surface-variant font-bold text-center">Tiebreak 2</th>}
                   </tr>
                 </thead>
@@ -122,9 +126,25 @@ const Results = () => {
                       <td className="py-4 px-6 text-center font-mono font-medium text-primary">
                         {row.rank || (index + 1)}
                       </td>
+                      {hasTitle && (
+                        <td className="py-4 px-4 text-center">
+                          {row.title ? (
+                            <span className="px-2 py-0.5 rounded bg-primary/15 text-primary border border-primary/30 font-mono text-[11px] font-bold">
+                              {row.title}
+                            </span>
+                          ) : (
+                            <span className="text-on-surface-variant/40 text-xs">—</span>
+                          )}
+                        </td>
+                      )}
                       <td className="py-4 px-6 font-medium text-on-surface">
                         {row.name}
                       </td>
+                      {hasRating && (
+                        <td className="py-4 px-6 text-center font-mono text-on-surface-variant">
+                          {String(row.rating) === '0' ? 'Unr' : row.rating}
+                        </td>
+                      )}
                       {hasRollNo && (
                         <td className="py-4 px-6 font-mono text-on-surface-variant">
                           {row.roll_no || '-'}
