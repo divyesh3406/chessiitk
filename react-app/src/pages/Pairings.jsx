@@ -592,7 +592,7 @@ const Pairings = () => {
                 {eventInfo.title}
               </h1>
               <p className="mt-3 text-sm font-light leading-relaxed text-on-surface-variant/80 max-w-2xl">
-                Registered players for this unrated tournament.
+                The list of registered players is displayed below. Please contact us in case of any discrepancies.
               </p>
             </div>
 
