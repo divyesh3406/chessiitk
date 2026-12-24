@@ -1016,6 +1016,7 @@ const Events = () => {
                     const isPastEvent = compareDate < today;
 
                     if (isPastEvent) {
+                      const isUnratedTournament = event.tag === 'Tournament' && event.is_rated === false;
                       return (
                         <div className="space-y-3">
                           <button
@@ -1024,19 +1025,44 @@ const Events = () => {
                           >
                             REGISTRATION CLOSED
                           </button>
-                          <Link
-                            to={`/events/results/${event.id}`}
-                            className="block w-full text-center bg-primary text-[#3c2f00] py-3 rounded-xl font-bold hover:bg-[#d4af37] transition-colors text-xs font-label uppercase tracking-widest shadow-md shadow-primary/10"
-                          >
-                            VIEW STANDINGS
-                          </Link>
-                          {event.has_pairings && (
-                            <Link
-                              to={`/events/pairings/${event.id}`}
-                              className="block w-full text-center bg-surface-container-high text-primary border border-primary/35 py-3 rounded-xl font-bold hover:bg-primary/10 transition-colors text-xs font-label uppercase tracking-widest"
-                            >
-                              VIEW PAIRINGS
-                            </Link>
+                          {isUnratedTournament ? (
+                            <>
+                              {event.has_standings && (
+                                <Link
+                                  to={`/events/results/${event.id}`}
+                                  className="block w-full text-center bg-primary text-[#3c2f00] py-3 rounded-xl font-bold hover:bg-[#d4af37] transition-colors text-xs font-label uppercase tracking-widest shadow-md shadow-primary/10"
+                                >
+                                  VIEW WINNERS
+                                </Link>
+                              )}
+                              <Link
+                                to={`/events/pairings/${event.id}`}
+                                className={`block w-full text-center py-3 rounded-xl font-bold transition-colors text-xs font-label uppercase tracking-widest ${
+                                  event.has_standings
+                                    ? 'bg-surface-container-high text-primary border border-primary/35 hover:bg-primary/10'
+                                    : 'bg-primary text-[#3c2f00] hover:bg-[#d4af37] shadow-md shadow-primary/10'
+                                }`}
+                              >
+                                {isAdmin && !event.has_standings ? 'PLAYERS & UPDATE WINNERS' : 'VIEW PLAYERS'}
+                              </Link>
+                            </>
+                          ) : (
+                            <>
+                              <Link
+                                to={`/events/results/${event.id}`}
+                                className="block w-full text-center bg-primary text-[#3c2f00] py-3 rounded-xl font-bold hover:bg-[#d4af37] transition-colors text-xs font-label uppercase tracking-widest shadow-md shadow-primary/10"
+                              >
+                                VIEW STANDINGS
+                              </Link>
+                              {event.has_pairings && (
+                                <Link
+                                  to={`/events/pairings/${event.id}`}
+                                  className="block w-full text-center bg-surface-container-high text-primary border border-primary/35 py-3 rounded-xl font-bold hover:bg-primary/10 transition-colors text-xs font-label uppercase tracking-widest"
+                                >
+                                  VIEW PAIRINGS
+                                </Link>
+                              )}
+                            </>
                           )}
                         </div>
                       );
@@ -1161,15 +1187,23 @@ const Events = () => {
                           </div>
                         )}
                         {registrationAction}
+                        {event.is_rated === false && event.has_standings && (
+                          <Link
+                            to={`/events/results/${event.id}`}
+                            className="block w-full text-center bg-primary text-[#3c2f00] py-3 rounded-xl font-bold hover:bg-[#d4af37] transition-colors text-xs font-label uppercase tracking-widest shadow-md shadow-primary/10"
+                          >
+                            VIEW WINNERS
+                          </Link>
+                        )}
                         <Link
                           to={`/events/pairings/${event.id}`}
                           className={`block w-full text-center py-3 rounded-xl font-bold transition-colors text-xs font-label uppercase tracking-widest ${
-                            registrationAction
+                            registrationAction || (event.is_rated === false && event.has_standings)
                               ? 'bg-surface-container-high text-primary border border-primary/35 hover:bg-primary/10'
                               : 'bg-primary text-[#3c2f00] hover:bg-[#d4af37] shadow-md shadow-primary/10'
                           }`}
                         >
-                          VIEW PAIRINGS
+                          {event.is_rated === false ? 'VIEW PLAYERS' : 'VIEW PAIRINGS'}
                         </Link>
                       </div>
                     );

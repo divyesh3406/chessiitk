@@ -95,6 +95,19 @@ const Pairings = () => {
   const [editingPlayerId, setEditingPlayerId] = useState(null);
   const [editPlayerForm, setEditPlayerForm] = useState({});
 
+  // Admin add player state (works even after registration deadline)
+  const [showAddPlayerForm, setShowAddPlayerForm] = useState(false);
+  const [addPlayerForm, setAddPlayerForm] = useState({ name: '', email: '', roll_no: '', chess_username: '' });
+
+  // Unrated tournament final winners state
+  const [publishedWinners, setPublishedWinners] = useState([]);
+  const [winnerRows, setWinnerRows] = useState([
+    { rank: '1', name: '', roll_no: '', score: '' },
+    { rank: '2', name: '', roll_no: '', score: '' },
+    { rank: '3', name: '', roll_no: '', score: '' },
+  ]);
+  const [savingWinners, setSavingWinners] = useState(false);
+
   const fetchPairingsData = useCallback(async (preserveRoundSelection = true) => {
     try {
       const res = await fetch(`${API_BASE_URL}/api/events/${cleanEventId}/pairings`);
@@ -114,6 +127,22 @@ const Pairings = () => {
       setStandings(data.standings || []);
       if (typeof data.registration_count === 'number') {
         setRegCount(data.registration_count);
+      }
+
+      if (data.event?.is_rated === false) {
+        const wData = Array.isArray(data.published_winners) ? data.published_winners : [];
+        const validRows = wData.filter((r) => r && String(r.name || '').trim() !== '');
+        setPublishedWinners(validRows);
+        if (validRows.length > 0) {
+          setWinnerRows(
+            validRows.map((r, idx) => ({
+              rank: String(r.rank ?? idx + 1),
+              name: String(r.name || ''),
+              roll_no: String(r.roll_no || ''),
+              score: String(r.score ?? ''),
+            }))
+          );
+        }
       }
 
       const fetchedRounds = data.rounds || [];
@@ -376,7 +405,12 @@ const Pairings = () => {
       });
       const data = await parseAdminResponse(res, 'Failed to remove player.');
       showMessage('success', data.message);
-      await fetchPairingsData(true);
+      if (eventInfo?.is_rated === false) {
+        setPlayers((prev) => prev.filter((x) => x.id !== player.id));
+        setRegCount((c) => (typeof c === 'number' ? Math.max(0, c - 1) : c));
+      } else {
+        await fetchPairingsData(true);
+      }
     } catch (err) {
       showMessage('error', err.message);
     } finally {
@@ -395,6 +429,103 @@ const Pairings = () => {
       const data = await parseAdminResponse(res, 'Failed to apply Glicko-2 ratings.');
       showMessage('success', data.message);
       await fetchPairingsData(true);
+    } catch (err) {
+      showMessage('error', err.message);
+    } finally {
+      setBusyAction('');
+    }
+  };
+
+  const handleWinnerFieldChange = (idx, field, value) => {
+    setWinnerRows((prev) => {
+      const next = [...prev];
+      const updated = { ...next[idx], [field]: value };
+      if (field === 'name') {
+        const matched = players.find(
+          (p) => (p.name || '').trim().toLowerCase() === value.trim().toLowerCase()
+        );
+        if (matched && !updated.roll_no) {
+          updated.roll_no = matched.roll_no || '';
+        }
+      }
+      next[idx] = updated;
+      return next;
+    });
+  };
+
+  const handleSaveWinners = async (clearAll = false) => {
+    const payload = clearAll
+      ? []
+      : winnerRows
+          .filter((r) => String(r.name || '').trim() !== '')
+          .map((r, idx) => ({
+            rank: String(r.rank || idx + 1).trim(),
+            name: String(r.name || '').trim(),
+            roll_no: String(r.roll_no || '').trim(),
+            score: String(r.score || '').trim(),
+          }));
+
+    if (!clearAll && payload.length === 0) {
+      showMessage('error', 'Enter at least one winner name before publishing.');
+      return;
+    }
+
+    setSavingWinners(true);
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/admin/events/${cleanEventId}/standings`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify(payload),
+      });
+      await parseAdminResponse(res, 'Failed to update tournament winners.');
+      globalCache.events = null;
+      setPublishedWinners(payload);
+      if (clearAll) {
+        setWinnerRows([
+          { rank: '1', name: '', roll_no: '', score: '' },
+          { rank: '2', name: '', roll_no: '', score: '' },
+          { rank: '3', name: '', roll_no: '', score: '' },
+        ]);
+        showMessage('success', 'Published winners cleared. The winners page is now hidden.');
+      } else {
+        showMessage('success', 'Final winners published! The Winners page is now live on Events.');
+      }
+    } catch (err) {
+      showMessage('error', err.message);
+    } finally {
+      setSavingWinners(false);
+    }
+  };
+
+  const handleAdminAddPlayer = async (e) => {
+    e.preventDefault();
+    if (!addPlayerForm.name.trim()) {
+      showMessage('error', 'Player name is required.');
+      return;
+    }
+    setBusyAction('add-player');
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/admin/events/${cleanEventId}/pairings/players`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify(addPlayerForm),
+      });
+      const data = await parseAdminResponse(res, 'Failed to add player.');
+      setAddPlayerForm({ name: '', email: '', roll_no: '', chess_username: '' });
+      setShowAddPlayerForm(false);
+      showMessage('success', data.message || 'Player added.');
+      if (data.player && eventInfo?.is_rated === false) {
+        setPlayers((prev) => [...prev, data.player]);
+        setRegCount((c) => (typeof c === 'number' ? c + 1 : c));
+      } else {
+        await fetchPairingsData(true);
+      }
     } catch (err) {
       showMessage('error', err.message);
     } finally {
@@ -422,6 +553,348 @@ const Pairings = () => {
           <span className="material-symbols-outlined text-sm">arrow_back</span>
           Back to Events
         </Link>
+      </div>
+    );
+  }
+
+  const isUnrated = eventInfo.is_rated === false;
+
+  if (isUnrated) {
+    return (
+      <div className="min-h-screen text-on-surface pt-4 sm:pt-6 font-sans relative">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pb-20 relative">
+          <Link
+            to="/events"
+            className="group inline-flex items-center gap-2 text-on-surface-variant hover:text-primary transition-colors text-[10px] font-label uppercase tracking-widest mb-6 w-fit"
+          >
+            <span className="material-symbols-outlined text-sm group-hover:-translate-x-1 transition-transform">arrow_back</span>
+            Back to Club Events
+          </Link>
+
+          {/* Unrated Header */}
+          <div className="flex flex-col lg:flex-row lg:items-end justify-between border-b border-outline-variant/10 pb-8 mb-8 gap-6">
+            <div>
+              <div className="flex flex-wrap items-center gap-3 text-[11px] font-label uppercase tracking-widest mb-3">
+                <span className="px-2.5 py-1 rounded-md bg-surface-container-high text-on-surface-variant border border-outline-variant/25 font-bold">
+                  Unrated
+                </span>
+                <span className="text-on-surface-variant">
+                  {formatDateRange(eventInfo.event_date, eventInfo.event_end_date)}
+                </span>
+                {eventInfo.location && (
+                  <>
+                    <span className="text-on-surface-variant/40">•</span>
+                    <span className="text-on-surface-variant">{eventInfo.location}</span>
+                  </>
+                )}
+              </div>
+              <h1 className="text-4xl font-serif leading-tight text-on-surface sm:text-5xl">
+                {eventInfo.title}
+              </h1>
+              <p className="mt-3 text-sm font-light leading-relaxed text-on-surface-variant/80 max-w-2xl">
+                Registered players for this unrated tournament.
+              </p>
+            </div>
+
+            {publishedWinners.length > 0 && (
+              <Link
+                to={`/events/results/${eventInfo.id}`}
+                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-primary text-[#3c2f00] font-bold text-xs font-label uppercase tracking-widest hover:bg-[#d4af37] transition-colors shadow-md shadow-primary/10 shrink-0"
+              >
+                <span className="material-symbols-outlined text-base">emoji_events</span>
+                View Final Winners
+              </Link>
+            )}
+          </div>
+
+          {/* Feedback Banner */}
+          {banner && (
+            <div
+              className={`mb-6 p-4 rounded-xl border text-xs font-medium flex items-center justify-between gap-4 ${
+                banner.type === 'success'
+                  ? 'bg-emerald-950/30 border-emerald-500/30 text-emerald-300'
+                  : 'bg-red-950/30 border-red-500/30 text-red-300'
+              }`}
+            >
+              <span>{banner.text}</span>
+              <button type="button" onClick={() => setBanner(null)} className="opacity-70 hover:opacity-100">
+                <span className="material-symbols-outlined text-sm">close</span>
+              </button>
+            </div>
+          )}
+
+          {/* Registered Players List */}
+          <div className="space-y-4 mb-10">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="relative flex-1 max-w-md">
+                <span className="material-symbols-outlined absolute left-3.5 top-1/2 -translate-y-1/2 text-zinc-500 text-lg">
+                  search
+                </span>
+                <input
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Search registered players by name, roll no, or Chess.com..."
+                  className="w-full pl-10 pr-4 py-2.5 rounded-xl bg-surface-container-low border border-outline-variant/20 text-sm text-on-surface focus:outline-none focus:border-primary/50"
+                />
+              </div>
+              <div className="flex flex-wrap items-center gap-3">
+                <span className="text-xs font-mono text-on-surface-variant">
+                  {players.length} Registered
+                </span>
+                {isAdmin && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => setShowAddPlayerForm((v) => !v)}
+                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-primary text-[#3c2f00] text-xs font-bold uppercase tracking-wider hover:bg-[#d4af37] transition-colors"
+                    >
+                      <span className="material-symbols-outlined text-sm">{showAddPlayerForm ? 'close' : 'person_add'}</span>
+                      {showAddPlayerForm ? 'Close' : 'Add Player'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleSyncPlayers}
+                      disabled={busyAction !== ''}
+                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-surface-container-high border border-primary/35 text-primary text-xs font-bold uppercase tracking-wider hover:bg-primary/10 transition-colors disabled:opacity-50"
+                    >
+                      <span className="material-symbols-outlined text-sm">sync</span>
+                      {busyAction === 'sync' ? 'Syncing...' : 'Sync Registrations'}
+                    </button>
+                  </>
+                )}
+              </div>
+            </div>
+
+            {isAdmin && showAddPlayerForm && (
+              <form
+                onSubmit={handleAdminAddPlayer}
+                className="bg-surface-container-low border border-primary/25 rounded-2xl p-5 grid grid-cols-1 sm:grid-cols-12 gap-3 items-end"
+              >
+                <div className="sm:col-span-3">
+                  <label className="block text-[10px] font-mono uppercase text-zinc-400 mb-1">Player Name *</label>
+                  <input
+                    type="text"
+                    required
+                    value={addPlayerForm.name}
+                    onChange={(e) => setAddPlayerForm({ ...addPlayerForm, name: e.target.value })}
+                    placeholder="Full Name"
+                    className="w-full px-3 py-2 rounded-lg bg-[#111111] border border-gray-800 text-sm text-on-surface focus:outline-none focus:border-primary/50"
+                  />
+                </div>
+                <div className="sm:col-span-3">
+                  <label className="block text-[10px] font-mono uppercase text-zinc-400 mb-1">IITK Email (Optional)</label>
+                  <input
+                    type="email"
+                    value={addPlayerForm.email}
+                    onChange={(e) => setAddPlayerForm({ ...addPlayerForm, email: e.target.value })}
+                    placeholder="user@iitk.ac.in"
+                    className="w-full px-3 py-2 rounded-lg bg-[#111111] border border-gray-800 text-sm text-on-surface focus:outline-none focus:border-primary/50"
+                  />
+                </div>
+                <div className="sm:col-span-2">
+                  <label className="block text-[10px] font-mono uppercase text-zinc-400 mb-1">Roll No (Optional)</label>
+                  <input
+                    type="text"
+                    value={addPlayerForm.roll_no}
+                    onChange={(e) => setAddPlayerForm({ ...addPlayerForm, roll_no: e.target.value })}
+                    placeholder="240123"
+                    className="w-full px-3 py-2 rounded-lg bg-[#111111] border border-gray-800 text-sm text-on-surface font-mono focus:outline-none focus:border-primary/50"
+                  />
+                </div>
+                <div className="sm:col-span-2">
+                  <label className="block text-[10px] font-mono uppercase text-zinc-400 mb-1">Chess.com (Optional)</label>
+                  <input
+                    type="text"
+                    value={addPlayerForm.chess_username}
+                    onChange={(e) => setAddPlayerForm({ ...addPlayerForm, chess_username: e.target.value })}
+                    placeholder="username"
+                    className="w-full px-3 py-2 rounded-lg bg-[#111111] border border-gray-800 text-sm text-on-surface focus:outline-none focus:border-primary/50"
+                  />
+                </div>
+                <div className="sm:col-span-2">
+                  <button
+                    type="submit"
+                    disabled={busyAction === 'add-player'}
+                    className="w-full px-4 py-2 rounded-lg bg-primary text-[#3c2f00] text-xs font-bold uppercase tracking-wider hover:bg-[#d4af37] transition-colors disabled:opacity-50"
+                  >
+                    {busyAction === 'add-player' ? 'Adding...' : 'Add Player'}
+                  </button>
+                </div>
+              </form>
+            )}
+
+            <div className="bg-surface-container-low border border-outline-variant/20 rounded-2xl overflow-hidden shadow-xl">
+              {filteredPlayers.length === 0 ? (
+                <div className="p-12 text-center text-sm text-on-surface-variant">
+                  No players registered for this tournament yet.
+                </div>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left border-collapse min-w-[600px]">
+                    <thead>
+                      <tr className="bg-[#151515] border-b border-outline-variant/15 text-[10px] font-mono uppercase tracking-widest text-on-surface-variant">
+                        <th className="py-3.5 px-4 text-center w-16">#</th>
+                        <th className="py-3.5 px-4">Player Name</th>
+                        <th className="py-3.5 px-4">Roll No</th>
+                        <th className="py-3.5 px-4">Chess.com</th>
+                        {isAdmin && <th className="py-3.5 px-4 text-right">Remove</th>}
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-outline-variant/10 text-sm">
+                      {filteredPlayers.map((p, idx) => (
+                        <tr key={p.id} className="hover:bg-surface-container/30 transition-colors">
+                          <td className="py-3.5 px-4 text-center font-mono text-xs text-zinc-400">
+                            {idx + 1}
+                          </td>
+                          <td className="py-3.5 px-4 font-semibold text-on-surface">
+                            {p.name}
+                          </td>
+                          <td className="py-3.5 px-4 font-mono text-xs text-zinc-400">
+                            {p.roll_no || '—'}
+                          </td>
+                          <td className="py-3.5 px-4 text-xs text-primary/90">
+                            {p.chess_username || '—'}
+                          </td>
+                          {isAdmin && (
+                            <td className="py-3.5 px-4 text-right">
+                              <button
+                                type="button"
+                                onClick={() => handleDeletePlayer(p)}
+                                disabled={busyAction === `del-player-${p.id}`}
+                                className="inline-flex items-center gap-1 px-3 py-1 rounded-lg bg-red-950/30 border border-red-500/30 text-red-300 hover:bg-red-900/40 text-xs font-semibold transition-colors disabled:opacity-50"
+                              >
+                                <span className="material-symbols-outlined text-sm">delete</span>
+                                Remove
+                              </button>
+                            </td>
+                          )}
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* Admin: Update Final Winners & Total Points */}
+          {isAdmin && (
+            <div id="winners" className="bg-surface-container-low border border-primary/25 rounded-2xl p-6 shadow-lg space-y-5">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-outline-variant/10 pb-4">
+                <div>
+                  <div className="flex items-center gap-2 text-primary text-xs font-label uppercase tracking-widest font-bold">
+                    <span className="material-symbols-outlined text-base">emoji_events</span>
+                    Update Final Winners
+                  </div>
+                  <p className="text-xs text-on-surface-variant mt-1">
+                    Enter the top players and their total points once the tournament ends. The public Winners page will only appear after you publish.
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setWinnerRows((prev) => [
+                        ...prev,
+                        { rank: String(prev.length + 1), name: '', roll_no: '', score: '' },
+                      ])
+                    }
+                    className="px-3.5 py-2 rounded-xl bg-surface-container border border-outline-variant/25 text-xs font-bold uppercase tracking-wider text-on-surface hover:border-primary/40 transition-colors"
+                  >
+                    + Add Row
+                  </button>
+                  {publishedWinners.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => handleSaveWinners(true)}
+                      disabled={savingWinners}
+                      className="px-3.5 py-2 rounded-xl bg-red-950/30 border border-red-500/30 text-red-300 text-xs font-bold uppercase tracking-wider hover:bg-red-900/40 transition-colors disabled:opacity-50"
+                    >
+                      Clear Winners
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => handleSaveWinners(false)}
+                    disabled={savingWinners}
+                    className="px-5 py-2 rounded-xl bg-primary text-[#3c2f00] text-xs font-bold uppercase tracking-wider hover:bg-[#d4af37] transition-colors disabled:opacity-50"
+                  >
+                    {savingWinners ? 'Saving...' : 'Publish Winners'}
+                  </button>
+                </div>
+              </div>
+
+              <datalist id="unrated-registered-players">
+                {players.map((p) => (
+                  <option key={p.id} value={p.name} />
+                ))}
+              </datalist>
+
+              <div className="space-y-2.5">
+                {winnerRows.map((row, idx) => (
+                  <div
+                    key={idx}
+                    className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-center bg-surface-container/30 border border-outline-variant/15 p-3 rounded-xl"
+                  >
+                    <div className="sm:col-span-2">
+                      <label className="block text-[10px] font-mono uppercase text-zinc-500 mb-1">Rank</label>
+                      <input
+                        type="text"
+                        value={row.rank}
+                        onChange={(e) => handleWinnerFieldChange(idx, 'rank', e.target.value)}
+                        placeholder="1"
+                        className="w-full px-3 py-2 rounded-lg bg-[#111111] border border-gray-800 text-sm text-primary font-mono font-bold focus:outline-none focus:border-primary/50"
+                      />
+                    </div>
+                    <div className="sm:col-span-5">
+                      <label className="block text-[10px] font-mono uppercase text-zinc-500 mb-1">Player Name</label>
+                      <input
+                        type="text"
+                        list="unrated-registered-players"
+                        value={row.name}
+                        onChange={(e) => handleWinnerFieldChange(idx, 'name', e.target.value)}
+                        placeholder="Select or type player name"
+                        className="w-full px-3 py-2 rounded-lg bg-[#111111] border border-gray-800 text-sm text-on-surface focus:outline-none focus:border-primary/50"
+                      />
+                    </div>
+                    <div className="sm:col-span-2">
+                      <label className="block text-[10px] font-mono uppercase text-zinc-500 mb-1">Roll No (Opt.)</label>
+                      <input
+                        type="text"
+                        value={row.roll_no}
+                        onChange={(e) => handleWinnerFieldChange(idx, 'roll_no', e.target.value)}
+                        placeholder="e.g. 240123"
+                        className="w-full px-3 py-2 rounded-lg bg-[#111111] border border-gray-800 text-sm text-on-surface font-mono focus:outline-none focus:border-primary/50"
+                      />
+                    </div>
+                    <div className="sm:col-span-2">
+                      <label className="block text-[10px] font-mono uppercase text-zinc-500 mb-1">Total Points</label>
+                      <input
+                        type="text"
+                        value={row.score}
+                        onChange={(e) => handleWinnerFieldChange(idx, 'score', e.target.value)}
+                        placeholder="e.g. 6.5"
+                        className="w-full px-3 py-2 rounded-lg bg-[#111111] border border-gray-800 text-sm text-on-surface font-mono focus:outline-none focus:border-primary/50"
+                      />
+                    </div>
+                    <div className="sm:col-span-1 flex justify-end pt-4 sm:pt-0">
+                      <button
+                        type="button"
+                        onClick={() => setWinnerRows((prev) => prev.filter((_, i) => i !== idx))}
+                        className="p-2 text-zinc-500 hover:text-red-400 rounded-lg transition-colors"
+                        title="Remove row"
+                      >
+                        <span className="material-symbols-outlined text-base">close</span>
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+        <Footer />
       </div>
     );
   }
@@ -995,6 +1468,13 @@ const Pairings = () => {
             {isAdmin && (
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="flex items-center gap-3">
+                  <button
+                    type="button"
+                    onClick={() => setShowAddPlayerForm((v) => !v)}
+                    className="px-4 py-2 rounded-xl bg-primary text-[#3c2f00] text-xs font-bold uppercase tracking-wider hover:bg-[#d4af37] transition-colors"
+                  >
+                    {showAddPlayerForm ? 'Close Form' : '+ Add Player'}
+                  </button>
                   {rounds.length === 0 && players.length > 0 && (
                     <button
                       type="button"
@@ -1010,6 +1490,64 @@ const Pairings = () => {
                   FIDE seeding order: Rating (desc) → Title → Name (A–Z)
                 </span>
               </div>
+            )}
+
+            {isAdmin && showAddPlayerForm && (
+              <form
+                onSubmit={handleAdminAddPlayer}
+                className="bg-surface-container-low border border-primary/25 rounded-2xl p-5 grid grid-cols-1 sm:grid-cols-12 gap-3 items-end"
+              >
+                <div className="sm:col-span-3">
+                  <label className="block text-[10px] font-mono uppercase text-zinc-400 mb-1">Player Name *</label>
+                  <input
+                    type="text"
+                    required
+                    value={addPlayerForm.name}
+                    onChange={(e) => setAddPlayerForm({ ...addPlayerForm, name: e.target.value })}
+                    placeholder="Full Name"
+                    className="w-full px-3 py-2 rounded-lg bg-[#111111] border border-gray-800 text-sm text-on-surface focus:outline-none focus:border-primary/50"
+                  />
+                </div>
+                <div className="sm:col-span-3">
+                  <label className="block text-[10px] font-mono uppercase text-zinc-400 mb-1">IITK Email (Optional)</label>
+                  <input
+                    type="email"
+                    value={addPlayerForm.email}
+                    onChange={(e) => setAddPlayerForm({ ...addPlayerForm, email: e.target.value })}
+                    placeholder="user@iitk.ac.in"
+                    className="w-full px-3 py-2 rounded-lg bg-[#111111] border border-gray-800 text-sm text-on-surface focus:outline-none focus:border-primary/50"
+                  />
+                </div>
+                <div className="sm:col-span-2">
+                  <label className="block text-[10px] font-mono uppercase text-zinc-400 mb-1">Roll No (Optional)</label>
+                  <input
+                    type="text"
+                    value={addPlayerForm.roll_no}
+                    onChange={(e) => setAddPlayerForm({ ...addPlayerForm, roll_no: e.target.value })}
+                    placeholder="240123"
+                    className="w-full px-3 py-2 rounded-lg bg-[#111111] border border-gray-800 text-sm text-on-surface font-mono focus:outline-none focus:border-primary/50"
+                  />
+                </div>
+                <div className="sm:col-span-2">
+                  <label className="block text-[10px] font-mono uppercase text-zinc-400 mb-1">Chess.com (Optional)</label>
+                  <input
+                    type="text"
+                    value={addPlayerForm.chess_username}
+                    onChange={(e) => setAddPlayerForm({ ...addPlayerForm, chess_username: e.target.value })}
+                    placeholder="username"
+                    className="w-full px-3 py-2 rounded-lg bg-[#111111] border border-gray-800 text-sm text-on-surface focus:outline-none focus:border-primary/50"
+                  />
+                </div>
+                <div className="sm:col-span-2">
+                  <button
+                    type="submit"
+                    disabled={busyAction === 'add-player'}
+                    className="w-full px-4 py-2 rounded-lg bg-primary text-[#3c2f00] text-xs font-bold uppercase tracking-wider hover:bg-[#d4af37] transition-colors disabled:opacity-50"
+                  >
+                    {busyAction === 'add-player' ? 'Adding...' : 'Add Player'}
+                  </button>
+                </div>
+              </form>
             )}
 
             <div className="bg-surface-container-low border border-outline-variant/20 rounded-2xl overflow-hidden shadow-xl">

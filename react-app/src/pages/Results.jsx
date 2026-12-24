@@ -162,9 +162,13 @@ const Results = () => {
             <div className="w-16 h-16 rounded-full bg-primary/10 border border-primary/20 flex items-center justify-center text-primary mb-6 shadow-inner">
               <span className="material-symbols-outlined text-3xl font-light">emoji_events</span>
             </div>
-            <h3 className="text-2xl font-serif font-bold text-on-surface mb-2">No Standings Recorded</h3>
+            <h3 className="text-2xl font-serif font-bold text-on-surface mb-2">
+              {event?.is_rated === false ? 'Winners Not Published Yet' : 'No Standings Recorded'}
+            </h3>
             <p className="text-on-surface-variant/70 text-sm max-w-sm leading-relaxed mb-8">
-              Detailed standings and round summaries will be updated here as tournament data is processed.
+              {event?.is_rated === false
+                ? 'The final winners and total points will be displayed here once an admin updates the top standings.'
+                : 'Detailed standings and round summaries will be updated here as tournament data is processed.'}
             </p>
             <Link 
               to="/events" 

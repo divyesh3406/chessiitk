@@ -184,19 +184,15 @@ def _collect_event_registrations(cur, event_id, event_title):
             "rating": int(iitk_rating or 1000),
         })
 
-    # Include legacy event-specific tables when linked to this event
+    # Include legacy event-specific tables only when relevant to this event
     title_lower = (event_title or "").lower()
     legacy_tables = []
-    if "swiss" in title_lower:
+    if event_id == 18 or "swiss" in title_lower:
         legacy_tables.append("grandSwissEntries")
-    if "league of legends" in title_lower:
+    if event_id == 7 or "league of legends" in title_lower:
         legacy_tables.append("lolEntries")
-    if "fresher" in title_lower or "fcl" in title_lower:
+    if event_id == 8 or "fresher" in title_lower or "fcl" in title_lower:
         legacy_tables.append("fclEntries")
-    # Also check all three by explicit event_id match
-    for tbl in ("grandSwissEntries", "lolEntries", "fclEntries"):
-        if tbl not in legacy_tables:
-            legacy_tables.append(tbl)
 
     for tbl in legacy_tables:
         try:
@@ -234,57 +230,107 @@ def _collect_event_registrations(cur, event_id, event_title):
 
 def _sync_players_from_registrations(cur, event_id, event_title):
     registrants = _collect_event_registrations(cur, event_id, event_title)
-    existing_players = _fetch_players(cur, event_id)
-    existing_by_user = {p["user_id"]: p for p in existing_players if p.get("user_id") is not None}
-
     cur.execute(
-        "SELECT id, LOWER(email) FROM tournament_players WHERE event_id = %s AND email <> ''",
+        """
+        SELECT id, user_id, LOWER(email), name, roll_no, chess_username, seed_no, rating, title, is_active
+        FROM tournament_players
+        WHERE event_id = %s
+        ORDER BY CASE WHEN seed_no > 0 THEN 0 ELSE 1 END, seed_no ASC, rating DESC, name ASC, id ASC
+        """,
         (event_id,),
     )
-    existing_by_email = {email_l: pid for pid, email_l in cur.fetchall()}
+    tp_rows = cur.fetchall()
 
-    added_count = 0
-    updated_count = 0
+    existing_by_user = {}
+    existing_by_email = {}
+    for pid, uid, email_l, name, roll_no, chess_username, seed_no, rating, title, is_active in tp_rows:
+        info = {
+            "id": pid,
+            "name": name or "",
+            "roll_no": roll_no or "",
+            "chess_username": chess_username or "",
+            "seed_no": int(seed_no or 0),
+            "rating": int(rating or 0),
+            "title": title or "",
+            "is_active": bool(is_active),
+        }
+        if uid is not None:
+            existing_by_user[uid] = info
+        if email_l:
+            existing_by_email[email_l] = info
+
+    to_update = []
+    to_insert = []
     for reg in registrants:
         if not reg["name"]:
             continue
         uid = reg["user_id"]
         email_l = reg["email"].lower()
-        if (uid is not None and uid in existing_by_user) or (email_l and email_l in existing_by_email):
-            target_id = existing_by_user[uid]["id"] if (uid is not None and uid in existing_by_user) else existing_by_email[email_l]
-            cur.execute(
-                """
-                UPDATE tournament_players
-                SET name = %s, roll_no = %s, chess_username = COALESCE(NULLIF(%s, ''), chess_username)
-                WHERE id = %s
-                """,
-                (reg["name"], reg["roll_no"], reg["chess_username"], target_id),
-            )
-            updated_count += 1
+        existing = (
+            existing_by_user.get(uid)
+            if uid is not None and uid in existing_by_user
+            else existing_by_email.get(email_l) if email_l else None
+        )
+        if existing:
+            new_chess = reg["chess_username"] or existing["chess_username"]
+            if (
+                existing["name"] != reg["name"]
+                or existing["roll_no"] != reg["roll_no"]
+                or existing["chess_username"] != new_chess
+            ):
+                to_update.append((reg["name"], reg["roll_no"], reg["chess_username"], existing["id"]))
         else:
-            cur.execute(
-                """
-                INSERT INTO tournament_players (event_id, user_id, name, roll_no, email, chess_username, rating)
-                VALUES (%s, %s, %s, %s, %s, %s, %s)
-                """,
-                (event_id, uid, reg["name"], reg["roll_no"], reg["email"], reg["chess_username"], reg.get("rating", 1000)),
-            )
-            added_count += 1
+            to_insert.append((
+                event_id,
+                uid,
+                reg["name"],
+                reg["roll_no"],
+                reg["email"],
+                reg["chess_username"],
+                reg.get("rating", 1000),
+            ))
 
-    # Re-seed automatically if no rounds exist yet, or assign seed numbers to unseeded additions
-    cur.execute("SELECT COUNT(*) FROM tournament_rounds WHERE event_id = %s", (event_id,))
-    rounds_count = cur.fetchone()[0]
-    players = _fetch_players(cur, event_id)
-    if rounds_count == 0 and players:
-        seeded = seed_players(_to_player_records(players))
-        for sp in seeded:
-            cur.execute("UPDATE tournament_players SET seed_no = %s WHERE id = %s", (sp.seed_no, sp.id))
-    else:
-        max_seed = max((p["seed_no"] for p in players), default=0)
-        for p in players:
-            if not p["seed_no"]:
-                max_seed += 1
-                cur.execute("UPDATE tournament_players SET seed_no = %s WHERE id = %s", (max_seed, p["id"]))
+    if to_update:
+        cur.executemany(
+            """
+            UPDATE tournament_players
+            SET name = %s, roll_no = %s, chess_username = COALESCE(NULLIF(%s, ''), chess_username)
+            WHERE id = %s
+            """,
+            to_update,
+        )
+    if to_insert:
+        cur.executemany(
+            """
+            INSERT INTO tournament_players (event_id, user_id, name, roll_no, email, chess_username, rating)
+            VALUES (%s, %s, %s, %s, %s, %s, %s)
+            """,
+            to_insert,
+        )
+
+    added_count = len(to_insert)
+    updated_count = len(to_update)
+
+    # Re-seed only when roster changed or unseeded players exist
+    if added_count > 0 or updated_count > 0 or any(r[6] <= 0 for r in tp_rows):
+        cur.execute("SELECT COUNT(*) FROM tournament_rounds WHERE event_id = %s", (event_id,))
+        rounds_count = cur.fetchone()[0]
+        players = _fetch_players(cur, event_id)
+        seed_updates = []
+        if rounds_count == 0 and players:
+            seeded = seed_players(_to_player_records(players))
+            existing_seeds = {p["id"]: int(p.get("seed_no") or 0) for p in players}
+            for sp in seeded:
+                if existing_seeds.get(sp.id) != sp.seed_no:
+                    seed_updates.append((sp.seed_no, sp.id))
+        else:
+            max_seed = max((p["seed_no"] for p in players), default=0)
+            for p in players:
+                if not p["seed_no"]:
+                    max_seed += 1
+                    seed_updates.append((max_seed, p["id"]))
+        if seed_updates:
+            cur.executemany("UPDATE tournament_players SET seed_no = %s WHERE id = %s", seed_updates)
 
     return added_count, updated_count, len(registrants)
 
@@ -454,6 +500,13 @@ def get_event_pairings(event_id):
 
             rounds_list = [rounds_meta[k] for k in sorted(rounds_meta.keys())]
 
+            published_winners = []
+            if not event.get("is_rated", True):
+                cur.execute("SELECT standings_json FROM event_standings WHERE event_id = %s", (event_id,))
+                st_row = cur.fetchone()
+                if st_row and isinstance(st_row[0], list):
+                    published_winners = st_row[0]
+
             return jsonify({
                 "event": event,
                 "config": config,
@@ -461,6 +514,7 @@ def get_event_pairings(event_id):
                 "rounds": rounds_list,
                 "standings": standings,
                 "registration_count": total_regs,
+                "published_winners": published_winners,
             }), 200
     except Exception as exc:
         print(f"Get Event Pairings Error: {exc}")
@@ -626,29 +680,98 @@ def add_player(event_id):
                 return jsonify({"error": "Event not found."}), 404
             _ensure_config(cur, event_id)
 
+            matched_user_id = None
+            matched_contact = "Admin Added"
+            if email or roll_no:
+                if email:
+                    cur.execute(
+                        """
+                        SELECT id, name, roll_no, email, COALESCE(contact, ''), COALESCE(chess_username, ''), ROUND(COALESCE(iitk_rating, 1000.0))::int
+                        FROM users WHERE LOWER(email) = LOWER(%s) LIMIT 1
+                        """,
+                        (email,),
+                    )
+                else:
+                    cur.execute(
+                        """
+                        SELECT id, name, roll_no, email, COALESCE(contact, ''), COALESCE(chess_username, ''), ROUND(COALESCE(iitk_rating, 1000.0))::int
+                        FROM users WHERE LOWER(roll_no) = LOWER(%s) LIMIT 1
+                        """,
+                        (roll_no,),
+                    )
+                u_row = cur.fetchone()
+                if u_row:
+                    matched_user_id = u_row[0]
+                    name = name or (u_row[1] or "").strip()
+                    roll_no = roll_no or (u_row[2] or "").strip()
+                    email = email or (u_row[3] or "").strip()
+                    matched_contact = (u_row[4] or "").strip() or "Admin Added"
+                    chess_username = chess_username or (u_row[5] or "").strip()
+                    if "rating" not in data:
+                        rating = int(u_row[6] or 1000)
+
             cur.execute("SELECT COALESCE(MAX(seed_no), 0) FROM tournament_players WHERE event_id = %s", (event_id,))
             next_seed = cur.fetchone()[0] + 1
 
             cur.execute(
                 """
                 INSERT INTO tournament_players
-                    (event_id, name, roll_no, email, chess_username, rating, fide_id, title, seed_no)
-                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+                    (event_id, user_id, name, roll_no, email, chess_username, rating, fide_id, title, seed_no)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                 RETURNING id
                 """,
-                (event_id, name, roll_no, email, chess_username, rating, fide_id, title, next_seed),
+                (event_id, matched_user_id, name, roll_no, email, chess_username, rating, fide_id, title, next_seed),
             )
             new_id = cur.fetchone()[0]
+
+            if email or matched_user_id is not None:
+                cur.execute(
+                    """
+                    INSERT INTO event_registrations (event_id, user_id, email, name, roll_no, contact, remarks)
+                    SELECT %s, %s, %s, %s, %s, %s, 'Added by admin'
+                    WHERE NOT EXISTS (
+                        SELECT 1 FROM event_registrations
+                        WHERE event_id = %s AND ((%s IS NOT NULL AND user_id = %s) OR (%s <> '' AND LOWER(email) = LOWER(%s)))
+                    )
+                    """,
+                    (
+                        event_id, matched_user_id, email, name, roll_no, matched_contact,
+                        event_id, matched_user_id, matched_user_id, email, email,
+                    ),
+                )
 
             cur.execute("SELECT COUNT(*) FROM tournament_rounds WHERE event_id = %s", (event_id,))
             if cur.fetchone()[0] == 0:
                 players = _fetch_players(cur, event_id)
-                for sp in seed_players(_to_player_records(players)):
-                    cur.execute("UPDATE tournament_players SET seed_no = %s WHERE id = %s", (sp.seed_no, sp.id))
+                existing_seeds = {p["id"]: int(p.get("seed_no") or 0) for p in players}
+                seed_updates = [
+                    (sp.seed_no, sp.id)
+                    for sp in seed_players(_to_player_records(players))
+                    if existing_seeds.get(sp.id) != sp.seed_no
+                ]
+                if seed_updates:
+                    cur.executemany("UPDATE tournament_players SET seed_no = %s WHERE id = %s", seed_updates)
 
             conn.commit()
             log_admin_action(admin_email, "ADD_PAIRING_PLAYER", f"Added player {name} to event ID {event_id}.")
-            return jsonify({"message": "Player added.", "id": new_id}), 201
+            return jsonify({
+                "message": "Player added.",
+                "id": new_id,
+                "player": {
+                    "id": new_id,
+                    "event_id": event_id,
+                    "user_id": matched_user_id,
+                    "name": name,
+                    "roll_no": roll_no,
+                    "chess_username": chess_username,
+                    "rating": rating,
+                    "fide_id": fide_id,
+                    "title": title,
+                    "seed_no": next_seed,
+                    "is_active": True,
+                    "points": 0.0,
+                },
+            }), 201
     except Exception as exc:
         if getattr(exc, "sqlstate", None) == "23505":
             return jsonify({"error": "A player with this email already exists in this tournament."}), 409
@@ -672,12 +795,14 @@ def modify_player(event_id, player_id):
         conn = get_db_connection()
         with conn.cursor() as cur:
             cur.execute(
-                "SELECT id, name FROM tournament_players WHERE id = %s AND event_id = %s",
+                "SELECT id, name, user_id, COALESCE(email, '') FROM tournament_players WHERE id = %s AND event_id = %s",
                 (player_id, event_id),
             )
             row = cur.fetchone()
             if not row:
                 return jsonify({"error": "Player not found in this tournament."}), 404
+
+            _, player_name, player_user_id, player_email = row
 
             if request.method == "DELETE":
                 cur.execute(
@@ -693,12 +818,27 @@ def modify_player(event_id, player_id):
                         "error": "Cannot delete a player who already has pairings. Mark them as Withdrawn (Inactive) instead."
                     }), 400
                 cur.execute("DELETE FROM tournament_players WHERE id = %s", (player_id,))
+                if player_user_id is not None and player_email:
+                    cur.execute(
+                        "DELETE FROM event_registrations WHERE event_id = %s AND (user_id = %s OR LOWER(email) = LOWER(%s))",
+                        (event_id, player_user_id, player_email),
+                    )
+                elif player_user_id is not None:
+                    cur.execute(
+                        "DELETE FROM event_registrations WHERE event_id = %s AND user_id = %s",
+                        (event_id, player_user_id),
+                    )
+                elif player_email:
+                    cur.execute(
+                        "DELETE FROM event_registrations WHERE event_id = %s AND LOWER(email) = LOWER(%s)",
+                        (event_id, player_email),
+                    )
                 conn.commit()
-                log_admin_action(admin_email, "REMOVE_PAIRING_PLAYER", f"Removed player {row[1]} (ID {player_id}) from event ID {event_id}.")
+                log_admin_action(admin_email, "REMOVE_PAIRING_PLAYER", f"Removed player {player_name} (ID {player_id}) from event ID {event_id}.")
                 return jsonify({"message": "Player removed."}), 200
 
             data = request.get_json(silent=True) or {}
-            name = (data.get("name") or row[1]).strip()
+            name = (data.get("name") or player_name).strip()
             roll_no = (data.get("roll_no") or "").strip()
             chess_username = (data.get("chess_username") or "").strip()
             title = normalize_title(data.get("title"))
@@ -784,6 +924,9 @@ def generate_round(event_id):
             event = _fetch_event(cur, event_id)
             if not event:
                 return jsonify({"error": "Event not found."}), 404
+
+            if not event.get("is_rated", True):
+                return jsonify({"error": "Pairings are disabled for unrated external tournaments."}), 400
 
             cfg = _ensure_config(cur, event_id)
 

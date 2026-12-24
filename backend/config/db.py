@@ -23,7 +23,10 @@ def get_pool():
             min_size=1,
             max_size=10,
             open=True,
-            configure=lambda conn: setattr(conn, 'autocommit', False)
+            configure=lambda conn: (
+                setattr(conn, 'autocommit', False),
+                setattr(conn, 'prepare_threshold', None),
+            ),
         )
     return _pool
 

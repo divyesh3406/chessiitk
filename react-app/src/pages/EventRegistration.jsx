@@ -3,6 +3,7 @@ import { useParams, Link } from 'react-router-dom';
 import confetti from 'canvas-confetti';
 import { OFFICIAL_EVENTS } from '../constants/events';
 import { API_BASE_URL } from '../config';
+import { globalCache } from '../utils/cache';
 
 const formatRegCountdown = (deadlineIso, nowMs) => {
   if (!deadlineIso) return null;
@@ -45,28 +46,41 @@ const EventRegistration = () => {
       setLoading(false);
       return;
     }
-    
+
+    const cleanId = String(id).replace('db-', '');
+    const mapDbEvent = (dbFound) => ({
+      id: `db-${dbFound.id}`,
+      title: dbFound.title,
+      date: dbFound.event_date,
+      endDate: dbFound.event_end_date,
+      tag: dbFound.event_type,
+      time: dbFound.event_time,
+      location: dbFound.location,
+      format: dbFound.format,
+      is_rated: dbFound.is_rated !== false,
+      shortDesc: dbFound.short_description,
+      fullDesc: dbFound.event_briefing,
+      registration_deadline: dbFound.registration_deadline || null,
+    });
+
+    if (Array.isArray(globalCache.events)) {
+      const cachedMatch = globalCache.events.find(e => String(e.id) === cleanId);
+      if (cachedMatch) {
+        setEvent(mapDbEvent(cachedMatch));
+        setLoading(false);
+        return;
+      }
+    }
+
     const fetchEvent = async () => {
       try {
         const response = await fetch(`${API_BASE_URL}/api/events`);
         if (response.ok) {
           const dbEvents = await response.json();
-          const cleanId = String(id).replace('db-', '');
+          globalCache.events = dbEvents;
           const dbFound = dbEvents.find(e => String(e.id) === cleanId);
           if (dbFound) {
-            setEvent({
-              id: `db-${dbFound.id}`,
-              title: dbFound.title,
-              date: dbFound.event_date,
-              endDate: dbFound.event_end_date,
-              tag: dbFound.event_type,
-              time: dbFound.event_time,
-              location: dbFound.location,
-              format: dbFound.format,
-              shortDesc: dbFound.short_description,
-              fullDesc: dbFound.event_briefing,
-              registration_deadline: dbFound.registration_deadline || null
-            });
+            setEvent(mapDbEvent(dbFound));
           }
         }
       } catch (err) {
@@ -210,14 +224,16 @@ const EventRegistration = () => {
             </div>
             <h2 className="text-3xl font-serif text-on-surface mb-3">Registration Confirmed</h2>
             <p className="text-sm text-on-surface-variant max-w-sm leading-relaxed mb-8">
-              You are registered for this tournament. Please check your name in the live standings.
+              {event.is_rated === false
+                ? 'You are registered for this tournament. Check your name in the registered players list below.'
+                : 'You are registered for this tournament. Please check your name in the live standings.'}
             </p>
             <div className="flex flex-wrap items-center justify-center gap-3">
               <Link
                 to={`/events/pairings/${String(event.id).replace('db-', '')}`}
                 className="px-7 py-3 bg-primary text-on-primary hover:bg-[#d4af37] transition-all rounded-lg text-xs font-bold uppercase tracking-widest"
               >
-                View Live Standings
+                {event.is_rated === false ? 'View Registered Players' : 'View Live Standings'}
               </Link>
               <Link
                 to="/events"
