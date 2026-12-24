@@ -3,7 +3,6 @@ import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { API_BASE_URL } from '../config';
 import Footer from '../components/Footer';
-import { globalCache } from '../utils/cache';
 
 const AdminPortal = () => {
   const { token, logout } = useAuth();
@@ -23,16 +22,10 @@ const AdminPortal = () => {
 
   // Registrations States
   const [selectedRegEvent, setSelectedRegEvent] = useState('grand_swiss');
+  const [eventsList, setEventsList] = useState([]);
   const [registrations, setRegistrations] = useState([]);
   const [loadingRegs, setLoadingRegs] = useState(false);
   const [exportingCsv, setExportingCsv] = useState(false);
-
-  // Standings Editor States
-  const [eventsList, setEventsList] = useState([]);
-  const [selectedEventId, setSelectedEventId] = useState('');
-  const [standingsRows, setStandingsRows] = useState([]);
-  const [loadingStandings, setLoadingStandings] = useState(false);
-  const [savingStandings, setSavingStandings] = useState(false);
 
   // Members Directory States
   const [users, setUsers] = useState([]);
@@ -215,116 +208,19 @@ const AdminPortal = () => {
   };
 
 
-  // --- 4. STANDINGS EDITOR ---
   useEffect(() => {
-    if (activeTab === 'standings') {
-      // Fetch events list to populate dropdown
-      const fetchEvents = async () => {
-        try {
-          const res = await fetch(`${API_BASE_URL}/api/events`);
-          if (res.ok) {
-            const data = await res.json();
-            // Show only database events, sort chronologically
-            const mapped = data.map(e => ({ id: e.id, title: e.title })).sort((a,b) => b.id - a.id);
-            setEventsList(mapped);
-            if (mapped.length > 0) {
-              setSelectedEventId(mapped[0].id);
-            }
-          }
-        } catch (e) {
-          console.error("Error loading events for standings selector:", e);
+    if (activeTab !== 'registrations' || eventsList.length > 0) return;
+    fetch(`${API_BASE_URL}/api/events`)
+      .then((res) => (res.ok ? res.json() : []))
+      .then((data) => {
+        if (Array.isArray(data)) {
+          setEventsList(data.map((e) => ({ id: e.id, title: e.title })).sort((a, b) => b.id - a.id));
         }
-      };
-      fetchEvents();
-    }
-  }, [activeTab]);
+      })
+      .catch(() => {});
+  }, [activeTab, eventsList.length]);
 
-  const fetchStandingsForEvent = async (eventId) => {
-    if (!eventId) return;
-    setLoadingStandings(true);
-    try {
-      const res = await fetch(`${API_BASE_URL}/api/events/${eventId}/standings`);
-      if (res.ok) {
-        const data = await res.json();
-        if (Array.isArray(data) && data.length > 0) {
-          setStandingsRows(data);
-        } else {
-          // Initialize with some blank rows if none exist
-          setStandingsRows([
-            { rank: '1', name: '', roll_no: '', score: '', tb1: '', tb2: '' },
-            { rank: '2', name: '', roll_no: '', score: '', tb1: '', tb2: '' },
-            { rank: '3', name: '', roll_no: '', score: '', tb1: '', tb2: '' }
-          ]);
-        }
-      }
-    } catch (e) {
-      console.error("Error loading standings:", e);
-    } finally {
-      setLoadingStandings(false);
-    }
-  };
-
-  useEffect(() => {
-    if (activeTab === 'standings' && selectedEventId) {
-      fetchStandingsForEvent(selectedEventId);
-    }
-  }, [activeTab, selectedEventId]);
-
-  const handleRowChange = (index, field, value) => {
-    const updated = [...standingsRows];
-    updated[index][field] = value;
-    setStandingsRows(updated);
-  };
-
-  const handleAddStandingsRow = () => {
-    const nextRank = String(standingsRows.length + 1);
-    setStandingsRows([
-      ...standingsRows,
-      { rank: nextRank, name: '', roll_no: '', score: '', tb1: '', tb2: '' }
-    ]);
-  };
-
-  const handleRemoveStandingsRow = (index) => {
-    const updated = standingsRows.filter((_, i) => i !== index).map((row, idx) => ({
-      ...row,
-      rank: String(idx + 1)
-    }));
-    setStandingsRows(updated);
-  };
-
-  const handleSaveStandings = async () => {
-    if (!selectedEventId) return;
-    setSavingStandings(true);
-    // Filter out completely empty rows
-    const cleaned = standingsRows.filter(r => r.name.trim() !== '');
-    try {
-      const res = await fetch(`${API_BASE_URL}/api/admin/events/${selectedEventId}/standings`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${token}`
-        },
-        body: JSON.stringify(cleaned)
-      });
-      if (res.ok) {
-        alert("Standings saved and published successfully!");
-        if (globalCache) {
-          globalCache.events = null;
-        }
-        fetchStandingsForEvent(selectedEventId);
-      } else {
-        const data = await res.json();
-        alert(data.error || "Failed to save standings.");
-      }
-    } catch (e) {
-      console.error("Save standings failure:", e);
-    } finally {
-      setSavingStandings(false);
-    }
-  };
-
-
-  // --- 5. MEMBERS DIRECTORY ---
+  // --- 4. MEMBERS DIRECTORY ---
   const fetchUsers = async () => {
     setLoadingUsers(true);
     try {
@@ -531,14 +427,6 @@ const AdminPortal = () => {
               Registrations
             </button>
             <button
-              onClick={() => setActiveTab('standings')}
-              className={`px-4 py-2 rounded-lg text-xs font-bold uppercase tracking-wider transition-colors ${
-                activeTab === 'standings' ? 'bg-primary text-[#3c2f00]' : 'text-on-surface-variant hover:text-on-surface'
-              }`}
-            >
-              Standings Editor
-            </button>
-            <button
               onClick={() => setActiveTab('members')}
               className={`px-4 py-2 rounded-lg text-xs font-bold uppercase tracking-wider transition-colors ${
                 activeTab === 'members' ? 'bg-primary text-[#3c2f00]' : 'text-on-surface-variant hover:text-on-surface'
@@ -559,26 +447,14 @@ const AdminPortal = () => {
             ) : (
               <>
                 {/* Stats Cards Grid */}
-                <div className="grid grid-cols-2 lg:grid-cols-5 gap-6">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-6">
                   <div className="bg-surface-container-low border border-outline-variant/10 rounded-2xl p-6 shadow-sm">
-                    <div className="text-zinc-500 text-[10px] uppercase font-bold tracking-widest font-mono">Total Users</div>
+                    <div className="text-zinc-500 text-[10px] uppercase font-bold tracking-widest font-mono">Total Members</div>
                     <div className="text-4xl font-serif text-primary mt-2 font-bold">{stats?.total_users || 0}</div>
                   </div>
                   <div className="bg-surface-container-low border border-outline-variant/10 rounded-2xl p-6 shadow-sm">
                     <div className="text-zinc-500 text-[10px] uppercase font-bold tracking-widest font-mono">Pending Alumni</div>
                     <div className="text-4xl font-serif text-primary mt-2 font-bold">{stats?.pending_alumni || 0}</div>
-                  </div>
-                  <div className="bg-surface-container-low border border-outline-variant/10 rounded-2xl p-6 shadow-sm">
-                    <div className="text-zinc-500 text-[10px] uppercase font-bold tracking-widest font-mono">Grand Swiss Registrations</div>
-                    <div className="text-4xl font-serif text-primary mt-2 font-bold">{stats?.grand_swiss_registrations || 0}</div>
-                  </div>
-                  <div className="bg-surface-container-low border border-outline-variant/10 rounded-2xl p-6 shadow-sm">
-                    <div className="text-zinc-500 text-[10px] uppercase font-bold tracking-widest font-mono">LoL Registrations</div>
-                    <div className="text-4xl font-serif text-primary mt-2 font-bold">{stats?.lol_registrations || 0}</div>
-                  </div>
-                  <div className="bg-surface-container-low border border-outline-variant/10 rounded-2xl p-6 shadow-sm">
-                    <div className="text-zinc-500 text-[10px] uppercase font-bold tracking-widest font-mono">FCL Registrations</div>
-                    <div className="text-4xl font-serif text-primary mt-2 font-bold">{stats?.fcl_registrations || 0}</div>
                   </div>
                 </div>
 
@@ -838,136 +714,6 @@ const AdminPortal = () => {
                       ))}
                     </tbody>
                   </table>
-                </div>
-              </div>
-            )}
-          </div>
-        )}
-
-        {/* --- TAB CONTENT: STANDINGS EDITOR --- */}
-        {activeTab === 'standings' && (
-          <div className="space-y-6">
-            <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 border-b border-outline-variant/15 pb-4">
-              <div className="flex items-center gap-4 w-full sm:w-auto">
-                <h2 className="text-xl font-serif font-bold shrink-0">Standings Editor</h2>
-                <select
-                  value={selectedEventId}
-                  onChange={(e) => setSelectedEventId(e.target.value)}
-                  className="p-2.5 bg-[#111111] rounded-md border border-gray-800 focus:border-yellow-400 focus:outline-none text-xs text-gray-200 flex-1 sm:flex-initial max-w-sm"
-                >
-                  <option value="" disabled>Choose Event...</option>
-                  {eventsList.map(e => (
-                    <option key={e.id} value={e.id}>{e.title}</option>
-                  ))}
-                </select>
-              </div>
-
-              <div className="flex gap-3 w-full sm:w-auto justify-end">
-                <button
-                  onClick={handleAddStandingsRow}
-                  className="px-4 py-2.5 bg-surface-container border border-outline-variant/20 rounded-xl font-bold text-xs uppercase font-label tracking-wider hover:bg-surface-container-high transition-colors"
-                >
-                  + Add Row
-                </button>
-                <button
-                  onClick={handleSaveStandings}
-                  disabled={savingStandings || !selectedEventId}
-                  className="px-5 py-2.5 bg-primary text-[#3c2f00] rounded-xl font-bold text-xs uppercase font-label tracking-widest hover:bg-[#d4af37] transition-all shadow-md shadow-primary/10 flex items-center gap-2 cursor-pointer disabled:opacity-40"
-                >
-                  {savingStandings ? "SAVING..." : "SAVE & PUBLISH"}
-                </button>
-              </div>
-            </div>
-
-            {loadingStandings ? (
-              <div className="flex justify-center items-center py-20">
-                <div className="animate-spin rounded-full h-10 w-10 border-t-2 border-b-2 border-primary"></div>
-              </div>
-            ) : standingsRows.length === 0 ? (
-              <div className="bg-surface-container-low border border-outline-variant/10 p-12 text-center rounded-2xl text-zinc-500 italic text-sm">
-                Choose a tournament event to build its standings dashboard.
-              </div>
-            ) : (
-              <div className="bg-surface-container-low border border-outline-variant/10 rounded-2xl overflow-hidden shadow-sm p-6 sm:p-8">
-                <p className="text-zinc-500 text-xs mb-4 italic">
-                  💡 Type name to activate the row. Blank names are filtered out automatically during publish.
-                </p>
-                <div className="space-y-4">
-                  <div className="grid grid-cols-12 gap-4 text-[10px] font-mono font-bold uppercase tracking-wider text-zinc-400 px-3">
-                    <div className="col-span-1">Rank</div>
-                    <div className="col-span-3">Full Name</div>
-                    <div className="col-span-2">Roll Number</div>
-                    <div className="col-span-2">Score</div>
-                    <div className="col-span-2">Tiebreak 1 (e.g. BH)</div>
-                    <div className="col-span-2">Tiebreak 2 (e.g. SB)</div>
-                  </div>
-
-                  <div className="space-y-3">
-                    {standingsRows.map((row, index) => (
-                      <div key={index} className="grid grid-cols-12 gap-4 items-center bg-surface-container/30 border border-outline-variant/5 hover:border-outline-variant/15 p-2 rounded-xl transition-colors">
-                        <div className="col-span-1">
-                          <input
-                            type="text"
-                            value={row.rank}
-                            onChange={(e) => handleRowChange(index, 'rank', e.target.value)}
-                            className="w-full text-center p-2 bg-[#111111] rounded border border-gray-800 text-xs focus:border-yellow-400 focus:outline-none"
-                          />
-                        </div>
-                        <div className="col-span-3">
-                          <input
-                            type="text"
-                            placeholder="Player Name"
-                            value={row.name}
-                            onChange={(e) => handleRowChange(index, 'name', e.target.value)}
-                            className="w-full p-2 bg-[#111111] rounded border border-gray-800 text-xs focus:border-yellow-400 focus:outline-none"
-                          />
-                        </div>
-                        <div className="col-span-2">
-                          <input
-                            type="text"
-                            placeholder="Roll No"
-                            value={row.roll_no}
-                            onChange={(e) => handleRowChange(index, 'roll_no', e.target.value)}
-                            className="w-full p-2 bg-[#111111] rounded border border-gray-800 text-xs focus:border-yellow-400 focus:outline-none"
-                          />
-                        </div>
-                        <div className="col-span-2">
-                          <input
-                            type="text"
-                            placeholder="Score"
-                            value={row.score}
-                            onChange={(e) => handleRowChange(index, 'score', e.target.value)}
-                            className="w-full p-2 bg-[#111111] rounded border border-gray-800 text-xs focus:border-yellow-400 focus:outline-none text-primary font-bold"
-                          />
-                        </div>
-                        <div className="col-span-2">
-                          <input
-                            type="text"
-                            placeholder="BH"
-                            value={row.tb1}
-                            onChange={(e) => handleRowChange(index, 'tb1', e.target.value)}
-                            className="w-full p-2 bg-[#111111] rounded border border-gray-800 text-xs focus:border-yellow-400 focus:outline-none"
-                          />
-                        </div>
-                        <div className="col-span-2 flex items-center gap-3">
-                          <input
-                            type="text"
-                            placeholder="SB"
-                            value={row.tb2}
-                            onChange={(e) => handleRowChange(index, 'tb2', e.target.value)}
-                            className="w-full p-2 bg-[#111111] rounded border border-gray-800 text-xs focus:border-yellow-400 focus:outline-none flex-1"
-                          />
-                          <button
-                            onClick={() => handleRemoveStandingsRow(index)}
-                            className="w-8 h-8 rounded-lg bg-red-950/20 text-red-500 border border-red-950/40 hover:bg-red-900/30 flex items-center justify-center transition-colors shrink-0"
-                            title="Delete Row"
-                          >
-                            <span className="material-symbols-outlined text-[16px]">delete</span>
-                          </button>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
                 </div>
               </div>
             )}
