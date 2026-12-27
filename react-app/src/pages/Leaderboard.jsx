@@ -180,31 +180,24 @@ const Leaderboard = () => {
 
                   {/* Pinned Current Member Row when outside the current 10 */}
                   {currentUserEntry && !isCurrentUserVisible && (
-                    <>
-                      <tr className="bg-[#121212]">
-                        <td colSpan={3} className="py-1.5 px-6 text-center text-xs font-mono tracking-[0.4em] text-on-surface-variant/40">
-                          •••
-                        </td>
-                      </tr>
-                      <tr className="bg-primary/15 border-t border-primary/30">
-                        <td className="py-4 px-6 text-center font-mono font-bold text-primary">
-                          #{currentUserEntry.rank}
-                        </td>
-                        <td className="py-4 px-6">
-                          <div className="flex items-center gap-2.5">
-                            <span className="font-semibold text-primary">
-                              {currentUserEntry.name}
-                            </span>
-                            <span className="px-2 py-0.5 rounded bg-primary text-[#3c2f00] text-[9px] font-mono font-bold uppercase tracking-wider">
-                              You
-                            </span>
-                          </div>
-                        </td>
-                        <td className="py-4 px-6 text-right font-mono font-bold text-primary">
-                          {formatRating(currentUserEntry.rating, currentUserEntry.rd)}
-                        </td>
-                      </tr>
-                    </>
+                    <tr className="bg-primary/15 border-t border-primary/30">
+                      <td className="py-4 px-6 text-center font-mono font-bold text-primary">
+                        #{currentUserEntry.rank}
+                      </td>
+                      <td className="py-4 px-6">
+                        <div className="flex items-center gap-2.5">
+                          <span className="font-semibold text-primary">
+                            {currentUserEntry.name}
+                          </span>
+                          <span className="px-2 py-0.5 rounded bg-primary text-[#3c2f00] text-[9px] font-mono font-bold uppercase tracking-wider">
+                            You
+                          </span>
+                        </div>
+                      </td>
+                      <td className="py-4 px-6 text-right font-mono font-bold text-primary">
+                        {formatRating(currentUserEntry.rating, currentUserEntry.rd)}
+                      </td>
+                    </tr>
                   )}
                 </tbody>
               </table>

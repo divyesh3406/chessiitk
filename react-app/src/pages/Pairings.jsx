@@ -21,6 +21,29 @@ const BYE_OPTIONS = [
   { value: 'ZERO_BYE', label: '0.0 BYE' },
 ];
 
+const downloadCsv = (filename, headers, rows) => {
+  const escapeCell = (val) => {
+    const str = String(val ?? '');
+    if (/[",\n\r]/.test(str)) {
+      return `"${str.replace(/"/g, '""')}"`;
+    }
+    return str;
+  };
+  const csvContent = [
+    headers.map(escapeCell).join(','),
+    ...rows.map((row) => row.map(escapeCell).join(',')),
+  ].join('\n');
+  const blob = new Blob([`\uFEFF${csvContent}`], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.setAttribute('download', filename);
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  URL.revokeObjectURL(url);
+};
+
 const formatResultBadge = (result) => {
   switch (result) {
     case '1-0':
@@ -533,6 +556,101 @@ const Pairings = () => {
     }
   };
 
+  const handleExportCsv = () => {
+    const slug = (eventInfo?.title || `event-${cleanEventId}`)
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-|-$/g, '') || `event-${cleanEventId}`;
+
+    if (eventInfo?.is_rated === false) {
+      downloadCsv(
+        `${slug}-registered-players.csv`,
+        ['#', 'Player Name', 'Roll No', 'Chess.com'],
+        filteredPlayers.map((p, idx) => [
+          idx + 1,
+          p.name || '',
+          p.roll_no || '',
+          p.chess_username || '',
+        ])
+      );
+      return;
+    }
+
+    if (activeView === 'pairings' && activeRoundObj) {
+      downloadCsv(
+        `${slug}-round-${activeRoundObj.round_number}-pairings.csv`,
+        [
+          'Round',
+          'Board',
+          'White Seed',
+          'White Name',
+          'White Roll No',
+          'White Rating',
+          'White Score',
+          'Result',
+          'Black Seed',
+          'Black Name',
+          'Black Roll No',
+          'Black Rating',
+          'Black Score',
+        ],
+        filteredBoards.map((b) => [
+          activeRoundObj.round_number,
+          b.board_number,
+          b.white?.seed_no ?? '',
+          b.white?.name || '',
+          b.white?.roll_no || '',
+          b.white?.rating > 0 ? b.white.rating : 'Unr',
+          b.white?.score_before ?? 0,
+          b.result || '*',
+          b.is_bye ? '' : (b.black?.seed_no ?? ''),
+          b.is_bye ? 'BYE' : (b.black?.name || ''),
+          b.is_bye ? '' : (b.black?.roll_no || ''),
+          b.is_bye ? '' : (b.black?.rating > 0 ? b.black.rating : 'Unr'),
+          b.is_bye ? '' : (b.black?.score_before ?? 0),
+        ])
+      );
+      return;
+    }
+
+    if (activeView === 'standings') {
+      downloadCsv(
+        `${slug}-standings.csv`,
+        ['Rank', 'Seed #', 'Title', 'Player Name', 'Roll No', 'Rating', 'Points', 'BH-C1', 'BH', 'SB', 'Wins', 'Black Wins'],
+        filteredStandings.map((row) => [
+          row.rank,
+          row.seed_no,
+          row.title || '',
+          row.name || '',
+          row.roll_no || '',
+          row.rating > 0 ? row.rating : 'Unr',
+          row.points,
+          row.bh_cut1,
+          row.bh,
+          row.sb,
+          row.wins,
+          row.black_wins,
+        ])
+      );
+      return;
+    }
+
+    downloadCsv(
+      `${slug}-players.csv`,
+      ['Seed #', 'Title', 'Player Name', 'Roll No', 'Chess.com', 'Rating', 'Points', 'Status'],
+      filteredPlayers.map((p) => [
+        p.seed_no,
+        p.title || '',
+        p.name || '',
+        p.roll_no || '',
+        p.chess_username || '',
+        p.rating > 0 ? p.rating : 'Unr',
+        p.points ?? 0,
+        p.is_active ? 'Active' : 'Withdrawn',
+      ])
+    );
+  };
+
   if (loading) {
     return (
       <div className="min-h-[70vh] flex flex-col items-center justify-center">
@@ -642,6 +760,15 @@ const Pairings = () => {
                 <span className="text-xs font-mono text-on-surface-variant">
                   {players.length} Registered
                 </span>
+                <button
+                  type="button"
+                  onClick={handleExportCsv}
+                  disabled={filteredPlayers.length === 0}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-surface-container-high border border-outline-variant/25 text-on-surface text-xs font-bold uppercase tracking-wider hover:border-primary/40 hover:text-primary transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+                >
+                  <span className="material-symbols-outlined text-sm">download</span>
+                  Export CSV
+                </button>
                 {isAdmin && (
                   <>
                     <button
@@ -1155,17 +1282,32 @@ const Pairings = () => {
             </div>
           )}
 
-          <div className="relative w-full md:w-72">
-            <span className="material-symbols-outlined text-base text-on-surface-variant absolute left-3 top-1/2 -translate-y-1/2">
-              search
-            </span>
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search player, roll no, board..."
-              className="w-full pl-9 pr-3 py-2 bg-surface-container-low border border-outline-variant/20 rounded-xl text-xs text-on-surface placeholder:text-on-surface-variant/50 focus:outline-none focus:border-primary"
-            />
+          <div className="flex flex-wrap items-center gap-3 w-full md:w-auto">
+            <div className="relative flex-1 md:w-72">
+              <span className="material-symbols-outlined text-base text-on-surface-variant absolute left-3 top-1/2 -translate-y-1/2">
+                search
+              </span>
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Search player, roll no, board..."
+                className="w-full pl-9 pr-3 py-2 bg-surface-container-low border border-outline-variant/20 rounded-xl text-xs text-on-surface placeholder:text-on-surface-variant/50 focus:outline-none focus:border-primary"
+              />
+            </div>
+            <button
+              type="button"
+              onClick={handleExportCsv}
+              disabled={
+                (activeView === 'pairings' && filteredBoards.length === 0) ||
+                (activeView === 'standings' && filteredStandings.length === 0) ||
+                (activeView === 'players' && filteredPlayers.length === 0)
+              }
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-surface-container-high border border-outline-variant/25 text-on-surface text-xs font-bold uppercase tracking-wider hover:border-primary/40 hover:text-primary transition-colors disabled:opacity-40 disabled:cursor-not-allowed shrink-0"
+            >
+              <span className="material-symbols-outlined text-sm">download</span>
+              Export CSV
+            </button>
           </div>
         </div>
 
